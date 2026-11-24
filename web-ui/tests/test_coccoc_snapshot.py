@@ -201,7 +201,64 @@ class ChannelManagerTests(unittest.TestCase):
         self.assertEqual(main.tasks[task_id]["state"], "queued")
         self.assertEqual(main.tasks[task_id]["url"], "https://www.youtube.com/watch?v=a1")
         executor.submit.assert_called_once_with(
-            main.run_download, task_id, "https://www.youtube.com/watch?v=a1", "mp3", True)
+            main.run_download, task_id, "https://www.youtube.com/watch?v=a1", "mp3", True, False)
+
+
+class DuplicateDetectionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._dir = tempfile.TemporaryDirectory()
+        root = Path(self._dir.name)
+        self._patches = [
+            patch.object(main, "DOWNLOAD_DIR", root),
+            patch.object(main, "LIBRARY_FILE", root / ".library.json"),
+            patch.object(main, "validate_public_http_url", side_effect=lambda u: u),
+            patch.object(main, "executor"),
+        ]
+        for p in self._patches:
+            p.start()
+        main.tasks.clear()
+        self.root = root
+
+    def tearDown(self) -> None:
+        for p in self._patches:
+            p.stop()
+        main.tasks.clear()
+        self._dir.cleanup()
+
+    def test_video_key_extracts_youtube_id(self) -> None:
+        self.assertEqual(main.video_key("https://www.youtube.com/watch?v=GgqaZ3RQCA4&t=19s"), "GgqaZ3RQCA4")
+        self.assertEqual(main.video_key("https://youtu.be/GgqaZ3RQCA4"), "GgqaZ3RQCA4")
+        self.assertEqual(main.video_key("https://example.com/v/1"), "https://example.com/v/1")
+
+    def test_downloaded_file_requires_existing_file_and_same_format(self) -> None:
+        (self.root / "x-a.mp4").write_bytes(b"1")
+        main.record_download("GgqaZ3RQCA4", "mp4", "x-a.mp4")
+        self.assertEqual(main.downloaded_file("GgqaZ3RQCA4", "mp4"), "x-a.mp4")
+        self.assertIsNone(main.downloaded_file("GgqaZ3RQCA4", "mp3"))
+        (self.root / "x-a.mp4").unlink()
+        self.assertIsNone(main.downloaded_file("GgqaZ3RQCA4", "mp4"))
+
+    def test_batch_skips_downloaded_in_progress_and_repeated_urls(self) -> None:
+        import asyncio
+
+        (self.root / "old.mp4").write_bytes(b"1")
+        main.record_download("AAAAAAAAAAA", "mp4", "old.mp4")
+        main.queue_download("https://www.youtube.com/watch?v=BBBBBBBBBBB", "mp4")
+        urls = [f"https://www.youtube.com/watch?v={c * 11}" for c in "ABCC"]
+        result = asyncio.run(main.create_batch(main.BatchRequest(urls=urls, format="mp4")))
+        self.assertEqual([t["url"] for t in result["tasks"]], [urls[2]])
+        self.assertEqual([x["reason"] for x in result["skipped"]], ["downloaded", "in_progress", "in_progress"])
+        self.assertEqual(result["skipped"][0]["filename"], "old.mp4")
+
+    def test_overwrite_queues_downloaded_video(self) -> None:
+        import asyncio
+
+        (self.root / "old.mp4").write_bytes(b"1")
+        main.record_download("AAAAAAAAAAA", "mp4", "old.mp4")
+        url = "https://www.youtube.com/watch?v=AAAAAAAAAAA"
+        result = asyncio.run(main.create_batch(main.BatchRequest(urls=[url], format="mp4", overwrite=True)))
+        self.assertEqual(len(result["tasks"]), 1)
+        self.assertEqual(result["skipped"], [])
 
 
 if __name__ == "__main__":

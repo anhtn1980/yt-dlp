@@ -1,6 +1,6 @@
 (() => {
   const $ = (id) => document.getElementById(id);
-  const state = { url: "", offset: 0, items: new Map(), polling: null, tasks: new Map() };
+  const state = { url: "", offset: 0, items: new Map(), polling: null, tasks: new Map(), metas: new Map() };
   const PAGE = 50;
 
   function el(tag, props = {}, ...children) {
@@ -23,6 +23,11 @@
   function selected() { return [...document.querySelectorAll(".vi-check:checked")].map(c => c.value); }
   function updateCount() { $("library-count").textContent = `${selected().length}/${state.items.size} đã chọn`; }
 
+  function metaText(v) {
+    const done = ["mp4", "mp3"].filter(f => v.downloaded && v.downloaded[f]).map(f => "✓ " + f.toUpperCase() + " đã tải");
+    return [duration(v.duration), date(v.upload_date), ...done].filter(Boolean).join(" · ");
+  }
+
   function addRows(items) {
     for (const v of items) {
       if (state.items.has(v.id)) continue;
@@ -34,10 +39,17 @@
         el("img", { src: v.thumbnail, alt: "", loading: "lazy" }),
         el("div", { className: "vi-copy" },
           el("div", { className: "vi-title", textContent: v.title || v.id }),
-          el("div", { className: "vi-meta", textContent: [duration(v.duration), date(v.upload_date)].filter(Boolean).join(" · ") })),
+          (state.metas.set(v.id, el("div", { className: "vi-meta", textContent: metaText(v) })), state.metas.get(v.id))),
         ...["mp4", "mp3"].map(f => {
           const b = el("button", { type: "button", className: "paste-btn", textContent: f.toUpperCase() });
-          b.addEventListener("click", () => enqueue([v.id], f).catch(e => alert(e.message)));
+          b.addEventListener("click", async () => {
+            try {
+              const skipped = await enqueue([v.id], f);
+              if (skipped.length && confirm(`Video này đã tải hoặc đang tải (${skipped[0].filename || "đang xử lý"}). Ghi đè?`)) {
+                await enqueue([v.id], f, true);
+              }
+            } catch (e) { alert(e.message); }
+          });
           return b;
         }));
       $("video-list").append(row);
@@ -70,26 +82,36 @@
   }
 
   const MAX_BATCH = 100; // server limit per request
-  async function enqueue(ids, format) {
+  async function enqueue(ids, format, forceOverwrite = false) {
+    const skipped = [];
     for (let i = 0; i < ids.length; i += MAX_BATCH) {
-      await enqueueChunk(ids.slice(i, i + MAX_BATCH), format);
+      skipped.push(...await enqueueChunk(ids.slice(i, i + MAX_BATCH), format, forceOverwrite));
     }
+    return skipped;
   }
 
-  async function enqueueChunk(ids, format) {
+  async function enqueueChunk(ids, format, forceOverwrite) {
     const urls = ids.map(id => state.items.get(id).url);
-    const data = await post("/api/download/batch", { urls, format });
-    data.tasks.forEach((t, i) => {
-      const v = state.items.get(ids[i]);
+    const overwrite = forceOverwrite || $("overwrite").checked;
+    const data = await post("/api/download/batch", { urls, format, overwrite });
+    if (data.skipped.length && ids.length > 1) {
+      $("queue").prepend(el("li", { className: "video-item" }, el("div", { className: "vi-copy" },
+        el("div", { className: "vi-title", textContent: `Bỏ qua ${data.skipped.length} video đã tải hoặc đang tải (${format.toUpperCase()})` }),
+        el("div", { className: "vi-meta", textContent: "Bật “Ghi đè video đã tải” để tải lại." }))));
+    }
+    const idByUrl = new Map(ids.map((id, i) => [urls[i], id]));
+    data.tasks.forEach((t) => {
+      const v = state.items.get(idByUrl.get(t.url));
       const status = el("span", { className: "vi-state", textContent: "queued" });
       const link = el("a", { className: "hidden", textContent: "↓ Tải file" });
       $("queue").prepend(el("li", { className: "video-item" },
         el("div", { className: "vi-copy" },
           el("div", { className: "vi-title", textContent: `${format.toUpperCase()} · ${v.title || v.id}` }),
           el("div", { className: "vi-meta" }, status, " ", link))));
-      state.tasks.set(t.task_id, { status, link });
+      state.tasks.set(t.task_id, { status, link, id: v.id, format });
     });
-    if (!state.polling) state.polling = setInterval(poll, 1500);
+    if (data.tasks.length && !state.polling) state.polling = setInterval(poll, 1500);
+    return data.skipped;
   }
 
   async function poll() {
@@ -102,6 +124,9 @@
         if (t.state === "completed") {
           ui.link.href = "/api/download/file/" + id;
           ui.link.classList.remove("hidden");
+          const v = state.items.get(ui.id);
+          v.downloaded = { ...(v.downloaded || {}), [ui.format]: true };
+          state.metas.get(ui.id).textContent = metaText(v);
           state.tasks.delete(id);
         } else if (t.state === "error") {
           ui.status.textContent = "error: " + (t.error || "");

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ipaddress
+import json
 import logging
 import os
 import re
@@ -43,6 +44,10 @@ logger = logging.getLogger("yt-dlp-web-ui")
 executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="yt-dlp")
 tasks: dict[str, dict[str, Any]] = {}
 tasks_lock = threading.Lock()
+LIBRARY_FILE = DOWNLOAD_DIR / ".library.json"
+library_lock = threading.Lock()
+_YT_ID = re.compile(r"(?:[?&]v=|youtu\.be/|/shorts/|/embed/|/live/)([\w-]{11})")
+ACTIVE_STATES = {"queued", "starting", "downloading", "processing"}
 
 app = FastAPI(
     title="yt-dlp Web UI",
@@ -54,6 +59,7 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 class URLRequest(BaseModel):
     url: str = Field(min_length=8, max_length=4096)
+    overwrite: bool = False
 
 
 class ChannelListRequest(BaseModel):
@@ -65,6 +71,7 @@ class ChannelListRequest(BaseModel):
 class BatchRequest(BaseModel):
     urls: list[str]
     format: str
+    overwrite: bool = False
 
 
 MAX_BATCH = 100
@@ -239,6 +246,51 @@ def open_ydl(options: dict[str, Any]) -> yt_dlp.YoutubeDL:
         return yt_dlp.YoutubeDL(fallback)
 
 
+def video_key(url: str) -> str:
+    """Stable id for a video: the YouTube id when present, otherwise the URL."""
+    match = _YT_ID.search(url)
+    return match.group(1) if match else url
+
+
+def _load_library() -> dict[str, Any]:
+    try:
+        return json.loads(LIBRARY_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def downloaded_file(key: str, media_type: str) -> str | None:
+    """Return the saved file name if this video was downloaded in this format and the file still exists."""
+    with library_lock:
+        entry = _load_library().get(f"{key}:{media_type}")
+    if entry and (DOWNLOAD_DIR / entry["filename"]).is_file():
+        return entry["filename"]
+    return None
+
+
+def record_download(key: str, media_type: str, filename: str) -> None:
+    with library_lock:
+        library = _load_library()
+        library[f"{key}:{media_type}"] = {"filename": filename}
+        temp = LIBRARY_FILE.with_suffix(".tmp")
+        temp.write_text(json.dumps(library, ensure_ascii=False), encoding="utf-8")
+        temp.replace(LIBRARY_FILE)
+
+
+def find_duplicate(url: str, media_type: str) -> tuple[str, str] | None:
+    """Return ("downloaded", filename) or ("in_progress", "") if this video+format already exists or is running."""
+    key = video_key(url)
+    filename = downloaded_file(key, media_type)
+    if filename:
+        return "downloaded", filename
+    with tasks_lock:
+        for task in tasks.values():
+            if (task["media_type"] == media_type and task["state"] in ACTIVE_STATES
+                    and video_key(task["url"]) == key):
+                return "in_progress", ""
+    return None
+
+
 def update_task(task_id: str, **changes: Any) -> None:
     with tasks_lock:
         if task_id in tasks:
@@ -266,7 +318,7 @@ def progress_hook(task_id: str):
     return hook
 
 
-def run_download(task_id: str, url: str, media_type: str, batch: bool = False) -> None:
+def run_download(task_id: str, url: str, media_type: str, batch: bool = False, overwrite: bool = False) -> None:
     prefix = f"{task_id}-"
     options: dict[str, Any] = {
         "outtmpl": str(DOWNLOAD_DIR / (prefix + "%(title).160B.%(ext)s")),
@@ -311,6 +363,14 @@ def run_download(task_id: str, url: str, media_type: str, batch: bool = False) -
         output = matches[0].resolve()
         if DOWNLOAD_DIR.resolve() not in output.parents:
             raise RuntimeError("Output path validation failed.")
+        key = video_key(url)
+        previous = downloaded_file(key, media_type)
+        record_download(key, media_type, output.name)
+        if overwrite and previous and previous != output.name:
+            try:
+                (DOWNLOAD_DIR / previous).unlink()
+            except OSError:
+                logger.warning("Could not remove previous download %s", previous)
         update_task(
             task_id,
             state="completed",
@@ -323,7 +383,7 @@ def run_download(task_id: str, url: str, media_type: str, batch: bool = False) -
         update_task(task_id, state="error", error=str(exc)[:500], message="Download failed.")
 
 
-def queue_download(url: str, media_type: str, batch: bool = False) -> str:
+def queue_download(url: str, media_type: str, batch: bool = False, overwrite: bool = False) -> str:
     task_id = uuid.uuid4().hex
     with tasks_lock:
         tasks[task_id] = {
@@ -336,7 +396,7 @@ def queue_download(url: str, media_type: str, batch: bool = False) -> str:
             "filename": None,
             "error": None,
         }
-    executor.submit(run_download, task_id, url, media_type, batch)
+    executor.submit(run_download, task_id, url, media_type, batch, overwrite)
     return task_id
 
 
@@ -363,6 +423,7 @@ def list_channel(url: str, offset: int, limit: int) -> dict[str, Any]:
             "upload_date": entry.get("upload_date"),
             "thumbnail": thumbnails[0]["url"] if thumbnails else f"https://i.ytimg.com/vi/{entry['id']}/mqdefault.jpg",
             "url": entry.get("url") or f"https://www.youtube.com/watch?v={entry['id']}",
+            "downloaded": {fmt: downloaded_file(entry["id"], fmt) is not None for fmt in ("mp4", "mp3")},
         })
     return {
         "channel": info.get("title") or info.get("uploader"),
@@ -388,7 +449,17 @@ async def create_batch(request: BatchRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=f"A batch must contain 1-{MAX_BATCH} URLs.")
     urls = [validate_public_http_url(item) for item in request.urls]
     batch = len(urls) > 1
-    return {"tasks": [{"task_id": queue_download(u, request.format, batch), "url": u} for u in urls]}
+    queued, skipped, seen = [], [], set()
+    for u in urls:
+        key = video_key(u)
+        duplicate = None if request.overwrite else find_duplicate(u, request.format)
+        if key in seen or duplicate:
+            skipped.append({"url": u, "reason": duplicate[0] if duplicate else "in_progress",
+                            "filename": duplicate[1] if duplicate else ""})
+            continue
+        seen.add(key)
+        queued.append({"task_id": queue_download(u, request.format, batch, request.overwrite), "url": u})
+    return {"tasks": queued, "skipped": skipped}
 
 
 @app.get("/")
@@ -434,7 +505,11 @@ async def create_download(media_type: str, request: URLRequest) -> dict[str, str
     if media_type not in {"mp4", "mp3"}:
         raise HTTPException(status_code=404, detail="Unknown download format.")
     url = validate_public_http_url(request.url)
-    return {"task_id": queue_download(url, media_type), "state": "queued"}
+    if not request.overwrite:
+        duplicate = find_duplicate(url, media_type)
+        if duplicate:
+            raise HTTPException(status_code=409, detail=f"DUPLICATE|{duplicate[1]}")
+    return {"task_id": queue_download(url, media_type, overwrite=request.overwrite), "state": "queued"}
 
 
 @app.get("/api/download/status/{task_id}")

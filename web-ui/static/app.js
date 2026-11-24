@@ -51,7 +51,7 @@ function showTask() {
   $("task-error").classList.add("hidden");
   $("download-link").classList.add("hidden");
 }
-async function startDownload(url, format, button) {
+async function startDownload(url, format, button, overwrite = false) {
   if (pollTimer) clearInterval(pollTimer);
   document.querySelectorAll(".action").forEach(el => el.disabled = true);
   button.dataset.original = button.innerHTML;
@@ -64,17 +64,25 @@ async function startDownload(url, format, button) {
   $("progress-bar").style.width = "0%";
   try {
     const result = await api("/api/download/" + format, {
-      method: "POST", body: JSON.stringify({ url })
+      method: "POST", body: JSON.stringify({ url, overwrite })
     });
     activeTask = result.task_id;
     pollTimer = setInterval(pollTask, 1000);
     await pollTask();
   } catch (error) {
+    document.querySelectorAll(".action").forEach(el => el.disabled = false);
+    button.innerHTML = button.dataset.original;
+    if (error.message.startsWith("DUPLICATE|")) {
+      const name = error.message.slice("DUPLICATE|".length) || "đang tải";
+      if (confirm(`Video này đã tải hoặc đang tải (${name}). Ghi đè?`)) return startDownload(url, format, button, true);
+      $("task-error").textContent = `Bỏ qua: video đã tải (${name}).`;
+      $("task-error").classList.remove("hidden");
+      $("task-state").textContent = "Skipped";
+      return;
+    }
     $("task-error").textContent = error.message;
     $("task-error").classList.remove("hidden");
     $("task-state").textContent = "Error";
-    document.querySelectorAll(".action").forEach(el => el.disabled = false);
-    button.innerHTML = button.dataset.original;
   }
 }
 async function pollTask() {
