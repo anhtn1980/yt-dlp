@@ -1,6 +1,7 @@
 (() => {
   const $ = (id) => document.getElementById(id);
-  const state = { url: "", offset: 0, items: new Map(), polling: null, tasks: new Map(), metas: new Map() };
+  const state = { url: "", offset: 0, items: new Map(), polling: null, tasks: new Map(), rows: new Map() };
+  const FORMATS = ["mp4", "mp3"];
   const PAGE = 50;
 
   function el(tag, props = {}, ...children) {
@@ -23,15 +24,44 @@
   function selected() { return [...document.querySelectorAll(".vi-check:checked")].map(c => c.value); }
   function updateCount() { $("library-count").textContent = `${selected().length}/${state.items.size} đã chọn`; }
 
-  function metaText(v) {
-    const label = f => {
-      const n = f.toUpperCase();
-      if (v.downloaded && v.downloaded[f]) return "✓ " + n + " đã tải";
-      if (v.downloading && v.downloading[f]) return "⏳ " + n + " đang tải";
-      return null;
-    };
-    const status = ["mp4", "mp3"].map(label).filter(Boolean);
-    return [duration(v.duration), date(v.upload_date), status.length ? status.join(" · ") : "Chưa tải"].filter(Boolean).join(" · ");
+  // Per-format download state lives on the video: v.fmt[f] = {state, percent, taskId, error}
+  // state: none | queued | active | processing | done | error
+  function initFmt(v) {
+    v.fmt = {};
+    for (const f of FORMATS) {
+      const done = v.downloaded && v.downloaded[f];
+      const busy = v.downloading && v.downloading[f];
+      v.fmt[f] = { state: done ? "done" : busy ? "active" : "none" };
+    }
+  }
+
+  function chipText(f, st) {
+    const n = f.toUpperCase();
+    switch (st.state) {
+      case "done": return `${n} ✓ đã tải`;
+      case "queued": return `${n} chờ…`;
+      case "active": return st.percent == null ? `${n} đang tải…` : `${n} ${Math.round(st.percent)}%`;
+      case "processing": return `${n} đang xử lý…`;
+      case "error": return `${n} lỗi`;
+      default: return `${n} chưa tải`;
+    }
+  }
+
+  function renderStatus(id) {
+    const v = state.items.get(id), row = state.rows.get(id);
+    row.status.replaceChildren(...FORMATS.map(f => {
+      const st = v.fmt[f];
+      const cls = { done: "done", error: "err" }[st.state] || "";
+      const chip = el("span", { className: "chip " + cls, textContent: chipText(f, st) });
+      if (st.state === "active" && st.percent != null) chip.style.setProperty("--p", Math.round(st.percent) + "%");
+      if (st.state === "done" && st.taskId) {
+        chip.append(" ", el("a", { href: "/api/download/file/" + st.taskId, textContent: "↓", title: "Tải file về" }));
+      }
+      return chip;
+    }));
+    const err = FORMATS.map(f => v.fmt[f]).find(x => x.state === "error");
+    row.error.textContent = err ? err.error || "Download failed." : "";
+    row.error.classList.toggle("hidden", !err);
   }
 
   function addRows(items) {
@@ -40,13 +70,17 @@
       state.items.set(v.id, v);
       const check = el("input", { type: "checkbox", className: "vi-check", value: v.id });
       check.addEventListener("change", updateCount);
+      initFmt(v);
+      const status = el("div", { className: "vi-status" });
+      const error = el("div", { className: "vi-err hidden" });
       const row = el("li", { className: "video-item" },
         check,
         el("img", { src: v.thumbnail, alt: "", loading: "lazy" }),
         el("div", { className: "vi-copy" },
           el("div", { className: "vi-title", textContent: v.title || v.id }),
-          (state.metas.set(v.id, el("div", { className: "vi-meta", textContent: metaText(v) })), state.metas.get(v.id))),
-        ...["mp4", "mp3"].map(f => {
+          el("div", { className: "vi-meta", textContent: [duration(v.duration), date(v.upload_date)].filter(Boolean).join(" · ") }),
+          status, error),
+        ...FORMATS.map(f => {
           const b = el("button", { type: "button", className: "paste-btn", textContent: f.toUpperCase() });
           b.addEventListener("click", async () => {
             try {
@@ -58,6 +92,8 @@
           });
           return b;
         }));
+      state.rows.set(v.id, { status, error });
+      renderStatus(v.id);
       $("video-list").append(row);
     }
     updateCount();
@@ -69,6 +105,8 @@
       state.offset = 0;
       state.items.clear();
       $("video-list").replaceChildren();
+      state.rows.clear();
+      $("notice").classList.add("hidden");
       $("select-all").checked = false;
     }
     $("channel-go").disabled = true;
@@ -107,50 +145,32 @@
     localStorage.setItem("folder:" + state.url, folder);
     const data = await post("/api/download/batch", { urls, format, overwrite, folder });
     if (data.skipped.length && ids.length > 1) {
-      $("queue").prepend(el("li", { className: "video-item" }, el("div", { className: "vi-copy" },
-        el("div", { className: "vi-title", textContent: `Bỏ qua ${data.skipped.length} video đã tải hoặc đang tải (${format.toUpperCase()})` }),
-        el("div", { className: "vi-meta", textContent: "Bật “Ghi đè video đã tải” để tải lại." }))));
+      $("notice").textContent = `Bỏ qua ${data.skipped.length} video đã tải hoặc đang tải (${format.toUpperCase()}). Bật “Ghi đè video đã tải” để tải lại.`;
+      $("notice").classList.remove("hidden");
     }
     const idByUrl = new Map(ids.map((id, i) => [urls[i], id]));
     data.tasks.forEach((t) => {
-      const v = state.items.get(idByUrl.get(t.url));
-      const status = el("span", { className: "vi-state", textContent: "queued" });
-      const link = el("a", { className: "hidden", textContent: "↓ Tải file" });
-      $("queue").prepend(el("li", { className: "video-item" },
-        el("div", { className: "vi-copy" },
-          el("div", { className: "vi-title", textContent: `${format.toUpperCase()} · ${v.title || v.id}` }),
-          el("div", { className: "vi-meta" }, status, " ", link))));
-      state.tasks.set(t.task_id, { status, link, id: v.id, format });
-      v.downloading = { ...(v.downloading || {}), [format]: true };
-      state.metas.get(v.id).textContent = metaText(v);
+      const id = idByUrl.get(t.url);
+      state.items.get(id).fmt[format] = { state: "queued", taskId: t.task_id };
+      state.tasks.set(t.task_id, { id, format });
+      renderStatus(id);
     });
     if (data.tasks.length && !state.polling) state.polling = setInterval(poll, 1500);
     return data.skipped;
   }
 
   async function poll() {
-    for (const [id, ui] of state.tasks) {
+    for (const [taskId, ui] of state.tasks) {
       try {
-        const r = await fetch("/api/download/status/" + id);
-        const t = await r.json();
-        const pct = t.percent == null ? "" : ` ${Math.round(t.percent)}%`;
-        ui.status.textContent = t.state + pct;
-        if (t.state === "completed") {
-          ui.link.href = "/api/download/file/" + id;
-          ui.link.classList.remove("hidden");
-          const v = state.items.get(ui.id);
-          v.downloaded = { ...(v.downloaded || {}), [ui.format]: true };
-          v.downloading = { ...v.downloading, [ui.format]: false };
-          state.metas.get(ui.id).textContent = metaText(v);
-          state.tasks.delete(id);
-          window.dispatchEvent(new Event("library-changed"));
-        } else if (t.state === "error") {
-          ui.status.textContent = "error: " + (t.error || "");
-          ui.status.classList.add("err");
-          const v = state.items.get(ui.id);
-          v.downloading = { ...v.downloading, [ui.format]: false };
-          state.metas.get(ui.id).textContent = metaText(v);
-          state.tasks.delete(id);
+        const t = await (await fetch("/api/download/status/" + taskId)).json();
+        const st = state.items.get(ui.id).fmt[ui.format];
+        st.percent = t.percent;
+        st.state = { completed: "done", error: "error", processing: "processing", downloading: "active" }[t.state] || "queued";
+        if (t.state === "error") st.error = t.error;
+        renderStatus(ui.id);
+        if (t.state === "completed" || t.state === "error") {
+          state.tasks.delete(taskId);
+          if (t.state === "completed") window.dispatchEvent(new Event("library-changed"));
         }
       } catch { /* retry on next tick */ }
     }

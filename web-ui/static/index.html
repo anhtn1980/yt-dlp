@@ -11,8 +11,15 @@
   <main class="shell">
     <header class="topbar">
       <a class="brand" href="/" aria-label="yt-dlp home"><span class="brand-mark">y</span><span>yt-dlp<span class="brand-muted"> / downloader</span></span></a>
+      <nav class="tabs" aria-label="Chế độ">
+        <button type="button" data-tab="tab-link">Tải link</button>
+        <button type="button" data-tab="channel">Kênh</button>
+        <button type="button" data-tab="library-view">Thư viện</button>
+      </nav>
       <span class="status-pill"><i></i> Local engine</span>
     </header>
+
+    <div id="tab-link" class="tab">
 
     <section class="hero">
       <div class="eyebrow">SIMPLE MEDIA DOWNLOADER</div>
@@ -46,7 +53,9 @@
       <a id="download-link" class="download-link hidden" href="#">↓&nbsp; Download file</a>
     </section>
 
-    <section id="channel" class="channel">
+    </div>
+
+    <section id="channel" class="channel tab hidden">
       <div class="eyebrow">CHANNEL MANAGER</div>
       <form id="channel-form" class="download-card">
         <label for="channel-url">ĐƯỜNG DẪN KÊNH</label>
@@ -67,13 +76,13 @@
           <button class="paste-btn" id="batch-mp4" type="button">GET MP4 đã chọn</button>
           <button class="paste-btn" id="batch-mp3" type="button">GET MP3 đã chọn</button>
         </div>
+        <div id="notice" class="vi-meta hidden"></div>
         <ul id="video-list" class="video-list"></ul>
         <button class="paste-btn hidden" id="load-more" type="button">Tải thêm</button>
       </div>
-      <ul id="queue" class="video-list queue"></ul>
     </section>
 
-    <section id="library-view" class="channel">
+    <section id="library-view" class="channel tab hidden">
       <div class="eyebrow">LIBRARY</div>
       <div class="download-card">
         <div class="folder-row">
@@ -93,5 +102,6 @@
   <script src="/static/app.js" defer></script>
   <script src="/static/channel.js" defer></script>
   <script src="/static/library.js" defer></script>
+  <script src="/static/tabs.js" defer></script>
 </body>
 </html>
