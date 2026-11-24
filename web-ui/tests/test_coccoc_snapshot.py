@@ -55,12 +55,11 @@ class CocCocCookieSnapshotTests(unittest.TestCase):
             self.assertEqual(value, "snapshot-ok")
 
 
-    def test_cookie_options_preserve_detailed_snapshot_failure(self) -> None:
+    def test_cookie_options_fall_back_to_no_cookies_on_snapshot_failure(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             user_data = Path(directory) / "User Data"
             profile = user_data / "Default"
-            cookie_db = profile / "Network" / "Cookies"
-            self._make_cookie_db(cookie_db)
+            self._make_cookie_db(profile / "Network" / "Cookies")
 
             with (
                 patch.object(main, "COCCOC_PROFILE_DIR", profile),
@@ -68,18 +67,24 @@ class CocCocCookieSnapshotTests(unittest.TestCase):
                 patch.object(
                     main,
                     "_sqlite_snapshot",
-                    side_effect=RuntimeError(
-                        "SQLite snapshot failed while opening source database; "
-                        "cause=OperationalError: unable to open database file"
-                    ),
+                    side_effect=RuntimeError("unable to open database file"),
                 ),
+                self.assertLogs(main.logger, level="WARNING") as logs,
             ):
-                with self.assertRaisesRegex(
-                    RuntimeError,
-                    "SQLite snapshot failed while opening source database",
-                ):
-                    with main.coccoc_cookie_options({"quiet": True}):
-                        self.fail("cookie options should not be yielded after snapshot failure")
+                with main.coccoc_cookie_options({"quiet": True}) as options:
+                    self.assertNotIn("cookiesfrombrowser", options)
+                    self.assertNotIn("cookiefile", options)
+            self.assertIn("unable to open database file", logs.output[0])
+
+    def test_cookie_file_env_overrides_browser_profile(self) -> None:
+        with (
+            patch.dict(main.os.environ, {"YT_DLP_WEB_UI_COOKIES_FILE": "C:/c/cookies.txt"}),
+            patch.object(main, "_sqlite_snapshot") as snapshot,
+        ):
+            with main.coccoc_cookie_options({"quiet": True}) as options:
+                self.assertEqual(options["cookiefile"], "C:/c/cookies.txt")
+                self.assertNotIn("cookiesfrombrowser", options)
+            snapshot.assert_not_called()
 
     def test_cookie_options_point_to_temporary_snapshot(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

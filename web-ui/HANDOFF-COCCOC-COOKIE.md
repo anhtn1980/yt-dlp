@@ -1,6 +1,7 @@
 # Handoff: yt-dlp Web UI — Cốc Cốc / YouTube cookie snapshot
 
 **Status:** unresolved; do not describe the Cốc Cốc sign-in/download path as working yet.  
+**Update 2026-11-25:** root cause of the source-open failure still unverified. Snapshot failure now falls back to no-cookie mode (warning logged); `YT_DLP_WEB_UI_COOKIES_FILE` selects an explicit cookies.txt. Not yet verified on Windows; sign-in videos may still fail (possible Chromium app-bound cookie encryption).  
 **Repository:** `anhtn1980/yt-dlp`  
 **Working branch:** `dev`  
 **Last inspected branch HEAD:** `5d84a097d317b33891d72638873e9332491ded38` (2026-11-24; verify current HEAD before continuing)  

@@ -148,6 +148,12 @@ def coccoc_cookie_options(options: dict[str, Any]) -> Iterator[dict[str, Any]]:
             shutil.copyfile(source, snapshot_file)
             configured["cookiefile"] = str(snapshot_file)
             yield configured
+            return
+    # Keep the newer Web UI variable as a compatibility alias.
+    cookies_file = os.environ.get("YT_DLP_WEB_UI_COOKIES_FILE")
+    if cookies_file:
+        configured["cookiefile"] = cookies_file
+        yield configured
         return
     if not COCCOC_PROFILE_DIR.is_dir():
         yield configured
@@ -165,14 +171,19 @@ def coccoc_cookie_options(options: dict[str, Any]) -> Iterator[dict[str, Any]]:
             local_state = COCCOC_USER_DATA_DIR / "Local State"
             if local_state.is_file():
                 shutil.copy2(local_state, snapshot_user_data / "Local State")
-        except (sqlite3.Error, PermissionError, OSError) as exc:
-            raise RuntimeError(
-                "Cannot create a safe snapshot of the Cốc Cốc cookie database. "
-                "Check Windows file permissions; if Cốc Cốc is updating or holding "
-                "an exclusive lock, close it completely and retry. "
-                f"Cookie DB path: {cookie_db}. "
-                f"Underlying error: {type(exc).__name__}: {exc}"
-            ) from exc
+        except (RuntimeError, sqlite3.Error, OSError) as exc:
+            # Do not block public videos because the browser profile is
+            # unreadable: continue without cookies and log the cause.
+            logger.warning(
+                "Cốc Cốc cookie snapshot unavailable; continuing without "
+                "browser cookies. Videos that require sign-in may fail. "
+                "Set YT_DLP_WEB_UI_COOKIES_FILE to a cookies.txt to use "
+                "explicit cookies. Cause: %s: %s",
+                type(exc).__name__,
+                exc,
+            )
+            yield configured
+            return
 
         configured["cookiesfrombrowser"] = (
             "chrome",
