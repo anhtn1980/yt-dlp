@@ -77,6 +77,10 @@
       const data = await post("/api/channel/list", { url: state.url, offset: state.offset, limit: PAGE });
       state.offset += PAGE;
       addRows(data.items);
+      if (!more) {
+        const saved = localStorage.getItem("folder:" + state.url);
+        $("save-folder").value = saved ?? (data.channel || "").replace(/[\\/:*?"<>|]/g, "_").trim();
+      }
       $("library").classList.remove("hidden");
       $("load-more").classList.toggle("hidden", !data.has_more);
     } catch (e) {
@@ -99,7 +103,9 @@
   async function enqueueChunk(ids, format, forceOverwrite) {
     const urls = ids.map(id => state.items.get(id).url);
     const overwrite = forceOverwrite || $("overwrite").checked;
-    const data = await post("/api/download/batch", { urls, format, overwrite });
+    const folder = $("save-folder").value.trim();
+    localStorage.setItem("folder:" + state.url, folder);
+    const data = await post("/api/download/batch", { urls, format, overwrite, folder });
     if (data.skipped.length && ids.length > 1) {
       $("queue").prepend(el("li", { className: "video-item" }, el("div", { className: "vi-copy" },
         el("div", { className: "vi-title", textContent: `Bỏ qua ${data.skipped.length} video đã tải hoặc đang tải (${format.toUpperCase()})` }),

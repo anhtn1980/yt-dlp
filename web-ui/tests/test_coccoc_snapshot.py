@@ -201,7 +201,7 @@ class ChannelManagerTests(unittest.TestCase):
         self.assertEqual(main.tasks[task_id]["state"], "queued")
         self.assertEqual(main.tasks[task_id]["url"], "https://www.youtube.com/watch?v=a1")
         executor.submit.assert_called_once_with(
-            main.run_download, task_id, "https://www.youtube.com/watch?v=a1", "mp3", True, False)
+            main.run_download, task_id, "https://www.youtube.com/watch?v=a1", "mp3", True, False, None)
 
 
 class DuplicateDetectionTests(unittest.TestCase):
@@ -256,6 +256,16 @@ class DuplicateDetectionTests(unittest.TestCase):
         self.assertFalse(main.is_in_progress("CCCCCCCCCCC", "mp3"))
         main.tasks[task_id]["state"] = "error"
         self.assertFalse(main.is_in_progress("CCCCCCCCCCC", "mp4"))
+
+    def test_resolve_folder_rules(self) -> None:
+        self.assertEqual(main.resolve_folder(""), self.root)
+        sub = main.resolve_folder("Kenh A")
+        self.assertEqual(sub, self.root / "Kenh A")
+        self.assertTrue(sub.is_dir())
+        with tempfile.TemporaryDirectory() as other:
+            self.assertEqual(main.resolve_folder(other), Path(other))
+        with self.assertRaises(main.HTTPException):
+            main.resolve_folder("../escape")
 
     def test_overwrite_queues_downloaded_video(self) -> None:
         import asyncio

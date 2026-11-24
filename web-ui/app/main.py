@@ -72,6 +72,7 @@ class BatchRequest(BaseModel):
     urls: list[str]
     format: str
     overwrite: bool = False
+    folder: str = ""
 
 
 MAX_BATCH = 100
@@ -297,6 +298,23 @@ def find_duplicate(url: str, media_type: str) -> tuple[str, str] | None:
     return None
 
 
+def resolve_folder(raw: str) -> Path:
+    """Folder for a download list: empty = downloads/, relative = inside downloads/, absolute = as given."""
+    raw = (raw or "").strip()
+    if not raw:
+        return DOWNLOAD_DIR
+    path = Path(raw)
+    if not path.is_absolute():
+        path = DOWNLOAD_DIR / path
+        if DOWNLOAD_DIR.resolve() not in path.resolve().parents:
+            raise HTTPException(status_code=400, detail="A relative folder must stay inside the downloads folder.")
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail=f"Cannot use folder {path}: {exc}") from None
+    return path
+
+
 def update_task(task_id: str, **changes: Any) -> None:
     with tasks_lock:
         if task_id in tasks:
@@ -324,10 +342,11 @@ def progress_hook(task_id: str):
     return hook
 
 
-def run_download(task_id: str, url: str, media_type: str, batch: bool = False, overwrite: bool = False) -> None:
+def run_download(task_id: str, url: str, media_type: str, batch: bool = False, overwrite: bool = False, folder: Path | None = None) -> None:
+    target = folder or DOWNLOAD_DIR
     prefix = f"{task_id}-"
     options: dict[str, Any] = {
-        "outtmpl": str(DOWNLOAD_DIR / (prefix + "%(title).160B.%(ext)s")),
+        "outtmpl": str(target / (prefix + "%(title).160B.%(ext)s")),
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
@@ -362,16 +381,20 @@ def run_download(task_id: str, url: str, media_type: str, batch: bool = False, o
         with coccoc_cookie_options(options) as cookie_options:
             with open_ydl(cookie_options) as ydl:
                 ydl.download([url])
-        matches = sorted(DOWNLOAD_DIR.glob(prefix + "*"), key=lambda p: p.stat().st_mtime, reverse=True)
+        matches = sorted(target.glob(prefix + "*"), key=lambda p: p.stat().st_mtime, reverse=True)
         matches = [p for p in matches if p.is_file() and p.suffix.lower() not in {".part", ".ytdl"}]
         if not matches:
             raise RuntimeError("Download finished but the output file could not be located.")
         output = matches[0].resolve()
-        if DOWNLOAD_DIR.resolve() not in output.parents:
+        if target.resolve() not in output.parents:
             raise RuntimeError("Output path validation failed.")
         key = video_key(url)
         previous = downloaded_file(key, media_type)
-        record_download(key, media_type, output.name)
+        try:
+            stored = str(output.relative_to(DOWNLOAD_DIR.resolve()))
+        except ValueError:
+            stored = str(output)
+        record_download(key, media_type, stored)
         if overwrite and previous and previous != output.name:
             try:
                 (DOWNLOAD_DIR / previous).unlink()
@@ -382,6 +405,7 @@ def run_download(task_id: str, url: str, media_type: str, batch: bool = False, o
             state="completed",
             percent=100,
             filename=output.name,
+            filepath=str(output),
             message="Your file is ready.",
         )
     except Exception as exc:  # yt-dlp raises several extractor/postprocessor exception types
@@ -389,7 +413,7 @@ def run_download(task_id: str, url: str, media_type: str, batch: bool = False, o
         update_task(task_id, state="error", error=str(exc)[:500], message="Download failed.")
 
 
-def queue_download(url: str, media_type: str, batch: bool = False, overwrite: bool = False) -> str:
+def queue_download(url: str, media_type: str, batch: bool = False, overwrite: bool = False, folder: Path | None = None) -> str:
     task_id = uuid.uuid4().hex
     with tasks_lock:
         tasks[task_id] = {
@@ -402,7 +426,7 @@ def queue_download(url: str, media_type: str, batch: bool = False, overwrite: bo
             "filename": None,
             "error": None,
         }
-    executor.submit(run_download, task_id, url, media_type, batch, overwrite)
+    executor.submit(run_download, task_id, url, media_type, batch, overwrite, folder)
     return task_id
 
 
@@ -455,6 +479,7 @@ async def create_batch(request: BatchRequest) -> dict[str, Any]:
     if not 1 <= len(request.urls) <= MAX_BATCH:
         raise HTTPException(status_code=400, detail=f"A batch must contain 1-{MAX_BATCH} URLs.")
     urls = [validate_public_http_url(item) for item in request.urls]
+    folder = resolve_folder(request.folder)
     batch = len(urls) > 1
     queued, skipped, seen = [], [], set()
     for u in urls:
@@ -465,7 +490,7 @@ async def create_batch(request: BatchRequest) -> dict[str, Any]:
                             "filename": duplicate[1] if duplicate else ""})
             continue
         seen.add(key)
-        queued.append({"task_id": queue_download(u, request.format, batch, request.overwrite), "url": u})
+        queued.append({"task_id": queue_download(u, request.format, batch, request.overwrite, folder), "url": u})
     return {"tasks": queued, "skipped": skipped}
 
 
@@ -536,9 +561,9 @@ async def download_file(task_id: str) -> FileResponse:
             raise HTTPException(status_code=404, detail="Task not found.")
         if task.get("state") != "completed" or not task.get("filename"):
             raise HTTPException(status_code=409, detail="The file is not ready yet.")
-        filename = task["filename"]
-    path = (DOWNLOAD_DIR / filename).resolve()
-    if DOWNLOAD_DIR.resolve() not in path.parents or not path.is_file():
+        filepath = task["filepath"]
+    path = Path(filepath).resolve()
+    if not path.is_file():
         raise HTTPException(status_code=404, detail="The output file is no longer available.")
     return FileResponse(path, filename=path.name, media_type="application/octet-stream")
 
