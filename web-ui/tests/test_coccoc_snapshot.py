@@ -156,5 +156,53 @@ class CocCocCookieSnapshotTests(unittest.TestCase):
                         pass
 
 
+class ChannelManagerTests(unittest.TestCase):
+    def test_channel_url_gets_videos_tab(self) -> None:
+        f = main.channel_videos_url
+        self.assertEqual(f("https://www.youtube.com/@hatcattihon"), "https://www.youtube.com/@hatcattihon/videos")
+        self.assertEqual(f("https://www.youtube.com/@hatcattihon/"), "https://www.youtube.com/@hatcattihon/videos")
+        self.assertEqual(f("https://www.youtube.com/@x/videos"), "https://www.youtube.com/@x/videos")
+        self.assertEqual(f("https://www.youtube.com/playlist?list=PL1"), "https://www.youtube.com/playlist?list=PL1")
+
+    def test_list_channel_maps_flat_entries_and_paging(self) -> None:
+        seen = {}
+
+        class FakeYDL:
+            def __init__(self, opts):
+                seen.update(opts)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def extract_info(self, url, download):
+                seen["url"] = url
+                return {"title": "Kenh", "entries": [
+                    {"id": "a1", "title": "One", "duration": 61, "url": "https://www.youtube.com/watch?v=a1"},
+                    None,
+                    {"id": "b2", "title": "Two"},
+                ]}
+
+        with patch.object(main.yt_dlp, "YoutubeDL", FakeYDL):
+            result = main.list_channel("https://www.youtube.com/@k", 50, 2)
+
+        self.assertEqual(seen["playlist_items"], "51:52")
+        self.assertEqual(seen["extract_flat"], "in_playlist")
+        self.assertEqual(seen["url"], "https://www.youtube.com/@k/videos")
+        self.assertEqual([i["id"] for i in result["items"]], ["a1", "b2"])
+        self.assertEqual(result["items"][1]["url"], "https://www.youtube.com/watch?v=b2")
+        self.assertTrue(result["has_more"])
+
+    def test_queue_download_registers_task_and_flags_batch(self) -> None:
+        with patch.object(main, "executor") as executor:
+            task_id = main.queue_download("https://www.youtube.com/watch?v=a1", "mp3", True)
+        self.assertEqual(main.tasks[task_id]["state"], "queued")
+        self.assertEqual(main.tasks[task_id]["url"], "https://www.youtube.com/watch?v=a1")
+        executor.submit.assert_called_once_with(
+            main.run_download, task_id, "https://www.youtube.com/watch?v=a1", "mp3", True)
+
+
 if __name__ == "__main__":
     unittest.main()

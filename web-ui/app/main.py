@@ -4,6 +4,7 @@ from __future__ import annotations
 import ipaddress
 import logging
 import os
+import re
 import shutil
 import socket
 import sqlite3
@@ -53,6 +54,30 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 class URLRequest(BaseModel):
     url: str = Field(min_length=8, max_length=4096)
+
+
+class ChannelListRequest(BaseModel):
+    url: str = Field(min_length=8, max_length=4096)
+    offset: int = Field(default=0, ge=0)
+    limit: int = Field(default=50, ge=1, le=100)
+
+
+class BatchRequest(BaseModel):
+    urls: list[str]
+    format: str
+
+
+MAX_BATCH = 100
+_CHANNEL_PATH = re.compile(r"^/(@[^/]+|channel/[^/]+|c/[^/]+|user/[^/]+)/?$")
+
+
+def channel_videos_url(url: str) -> str:
+    """Point a bare YouTube channel URL at its Videos tab."""
+    parsed = urlparse(url)
+    host = parsed.hostname or ""
+    if (host == "youtube.com" or host.endswith(".youtube.com")) and _CHANNEL_PATH.match(parsed.path):
+        return parsed._replace(path=parsed.path.rstrip("/") + "/videos", query="", fragment="").geturl()
+    return url
 
 
 def validate_public_http_url(raw_url: str) -> str:
@@ -241,7 +266,7 @@ def progress_hook(task_id: str):
     return hook
 
 
-def run_download(task_id: str, url: str, media_type: str) -> None:
+def run_download(task_id: str, url: str, media_type: str, batch: bool = False) -> None:
     prefix = f"{task_id}-"
     options: dict[str, Any] = {
         "outtmpl": str(DOWNLOAD_DIR / (prefix + "%(title).160B.%(ext)s")),
@@ -252,6 +277,9 @@ def run_download(task_id: str, url: str, media_type: str) -> None:
         "restrictfilenames": True,
         "windowsfilenames": True,
     }
+    if batch:
+        # Space out requests in a batch to reduce the chance of throttling.
+        options.update({"sleep_interval": 3, "max_sleep_interval": 8})
     if media_type == "mp3":
         options.update({
             "format": "bestaudio/best",
@@ -293,6 +321,74 @@ def run_download(task_id: str, url: str, media_type: str) -> None:
     except Exception as exc:  # yt-dlp raises several extractor/postprocessor exception types
         logger.exception("Download task %s failed", task_id)
         update_task(task_id, state="error", error=str(exc)[:500], message="Download failed.")
+
+
+def queue_download(url: str, media_type: str, batch: bool = False) -> str:
+    task_id = uuid.uuid4().hex
+    with tasks_lock:
+        tasks[task_id] = {
+            "task_id": task_id,
+            "media_type": media_type,
+            "url": url,
+            "state": "queued",
+            "percent": 0,
+            "message": "Queued",
+            "filename": None,
+            "error": None,
+        }
+    executor.submit(run_download, task_id, url, media_type, batch)
+    return task_id
+
+
+def list_channel(url: str, offset: int, limit: int) -> dict[str, Any]:
+    """Read a channel's video list (metadata only; nothing is downloaded)."""
+    options = {
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+        "extract_flat": "in_playlist",
+        "playlist_items": f"{offset + 1}:{offset + limit}",
+    }
+    with yt_dlp.YoutubeDL(options) as ydl:
+        info = ydl.extract_info(channel_videos_url(url), download=False)
+    items = []
+    for entry in info.get("entries") or []:
+        if not entry or not entry.get("id"):
+            continue
+        thumbnails = entry.get("thumbnails") or []
+        items.append({
+            "id": entry["id"],
+            "title": entry.get("title"),
+            "duration": entry.get("duration"),
+            "upload_date": entry.get("upload_date"),
+            "thumbnail": thumbnails[0]["url"] if thumbnails else f"https://i.ytimg.com/vi/{entry['id']}/mqdefault.jpg",
+            "url": entry.get("url") or f"https://www.youtube.com/watch?v={entry['id']}",
+        })
+    return {
+        "channel": info.get("title") or info.get("uploader"),
+        "items": items,
+        "has_more": len(items) == limit,
+    }
+
+
+@app.post("/api/channel/list")
+async def channel_list(request: ChannelListRequest) -> dict[str, Any]:
+    url = validate_public_http_url(request.url)
+    try:
+        return await __import__("asyncio").to_thread(list_channel, url, request.offset, request.limit)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Could not read channel: {type(exc).__name__}: {str(exc)[:900]}") from None
+
+
+@app.post("/api/download/batch")
+async def create_batch(request: BatchRequest) -> dict[str, Any]:
+    if request.format not in {"mp4", "mp3"}:
+        raise HTTPException(status_code=404, detail="Unknown download format.")
+    if not 1 <= len(request.urls) <= MAX_BATCH:
+        raise HTTPException(status_code=400, detail=f"A batch must contain 1-{MAX_BATCH} URLs.")
+    urls = [validate_public_http_url(item) for item in request.urls]
+    batch = len(urls) > 1
+    return {"tasks": [{"task_id": queue_download(u, request.format, batch), "url": u} for u in urls]}
 
 
 @app.get("/")
@@ -338,19 +434,7 @@ async def create_download(media_type: str, request: URLRequest) -> dict[str, str
     if media_type not in {"mp4", "mp3"}:
         raise HTTPException(status_code=404, detail="Unknown download format.")
     url = validate_public_http_url(request.url)
-    task_id = uuid.uuid4().hex
-    with tasks_lock:
-        tasks[task_id] = {
-            "task_id": task_id,
-            "media_type": media_type,
-            "state": "queued",
-            "percent": 0,
-            "message": "Queued",
-            "filename": None,
-            "error": None,
-        }
-    executor.submit(run_download, task_id, url, media_type)
-    return {"task_id": task_id, "state": "queued"}
+    return {"task_id": queue_download(url, media_type), "state": "queued"}
 
 
 @app.get("/api/download/status/{task_id}")

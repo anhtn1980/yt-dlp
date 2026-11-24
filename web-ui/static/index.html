@@ -46,9 +46,32 @@
       <a id="download-link" class="download-link hidden" href="#">↓&nbsp; Download file</a>
     </section>
 
+    <section id="channel" class="channel">
+      <div class="eyebrow">CHANNEL MANAGER</div>
+      <form id="channel-form" class="download-card">
+        <label for="channel-url">ĐƯỜNG DẪN KÊNH</label>
+        <div class="url-row">
+          <input id="channel-url" type="url" placeholder="https://www.youtube.com/@tenkenh" required>
+          <button class="paste-btn" id="channel-go" type="submit">GET LIST</button>
+        </div>
+      </form>
+      <div id="library" class="library hidden">
+        <div class="library-bar">
+          <label><input type="checkbox" id="select-all"> Chọn tất cả</label>
+          <span id="library-count"></span>
+          <button class="paste-btn" id="batch-mp4" type="button">GET MP4 đã chọn</button>
+          <button class="paste-btn" id="batch-mp3" type="button">GET MP3 đã chọn</button>
+        </div>
+        <ul id="video-list" class="video-list"></ul>
+        <button class="paste-btn hidden" id="load-more" type="button">Tải thêm</button>
+      </div>
+      <ul id="queue" class="video-list queue"></ul>
+    </section>
+
     <footer><span>Powered by yt-dlp</span><span>Runs on your device · No cloud upload</span></footer>
   </main>
   <div id="toast" class="toast" role="status"></div>
   <script src="/static/app.js" defer></script>
+  <script src="/static/channel.js" defer></script>
 </body>
 </html>
