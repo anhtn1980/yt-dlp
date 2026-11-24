@@ -194,6 +194,23 @@ def coccoc_cookie_options(options: dict[str, Any]) -> Iterator[dict[str, Any]]:
         yield configured
 
 
+def open_ydl(options: dict[str, Any]) -> yt_dlp.YoutubeDL:
+    """Create YoutubeDL; if browser cookies cannot be decrypted, retry without them."""
+    try:
+        return yt_dlp.YoutubeDL(options)
+    except yt_dlp.utils.DownloadError as exc:
+        if "cookiesfrombrowser" not in options:
+            raise
+        logger.warning(
+            "Browser cookies could not be loaded (%s); continuing without cookies. "
+            "Chromium App-Bound Encryption cannot be decrypted by yt-dlp; "
+            "set YT_DLP_WEB_UI_COOKIES_FILE to use a cookies.txt instead.",
+            exc,
+        )
+        fallback = {k: v for k, v in options.items() if k != "cookiesfrombrowser"}
+        return yt_dlp.YoutubeDL(fallback)
+
+
 def update_task(task_id: str, **changes: Any) -> None:
     with tasks_lock:
         if task_id in tasks:
@@ -254,7 +271,7 @@ def run_download(task_id: str, url: str, media_type: str) -> None:
     try:
         update_task(task_id, state="starting", message="Reading local Cốc Cốc cookies…")
         with coccoc_cookie_options(options) as cookie_options:
-            with yt_dlp.YoutubeDL(cookie_options) as ydl:
+            with open_ydl(cookie_options) as ydl:
                 ydl.download([url])
         matches = sorted(DOWNLOAD_DIR.glob(prefix + "*"), key=lambda p: p.stat().st_mtime, reverse=True)
         matches = [p for p in matches if p.is_file() and p.suffix.lower() not in {".part", ".ytdl"}]
@@ -309,7 +326,7 @@ async def video_info(request: URLRequest) -> dict[str, Any]:
 
 def _extract_info_with_coccoc_cookies(url: str, options: dict[str, Any]) -> dict[str, Any]:
     with coccoc_cookie_options(options) as cookie_options:
-        with yt_dlp.YoutubeDL(cookie_options) as ydl:
+        with open_ydl(cookie_options) as ydl:
             return ydl.extract_info(url, download=False)
 
 
