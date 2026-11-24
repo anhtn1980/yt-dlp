@@ -267,6 +267,25 @@ class DuplicateDetectionTests(unittest.TestCase):
         with self.assertRaises(main.HTTPException):
             main.resolve_folder("../escape")
 
+    def test_library_lists_existing_files_by_folder_and_plays_only_known_ids(self) -> None:
+        import asyncio
+
+        sub = self.root / "Kenh A"
+        sub.mkdir()
+        (sub / ("a" * 32 + "-Bai giang 1.mp4")).write_bytes(b"1")
+        main.record_download("AAAAAAAAAAA", "mp4", "Kenh A/" + "a" * 32 + "-Bai giang 1.mp4")
+        main.record_download("BBBBBBBBBBB", "mp4", "missing.mp4")  # file removed -> not listed
+
+        data = asyncio.run(main.library())
+
+        self.assertEqual([f["folder"] for f in data["folders"]], ["Kenh A"])
+        item = data["folders"][0]["items"][0]
+        self.assertEqual((item["title"], item["format"]), ("Bai giang 1", "mp4"))
+        played = asyncio.run(main.library_play(item["id"]))
+        self.assertEqual(played.path, sub / ("a" * 32 + "-Bai giang 1.mp4"))
+        with self.assertRaises(main.HTTPException):
+            asyncio.run(main.library_play("deadbeefdeadbeef"))
+
     def test_overwrite_queues_downloaded_video(self) -> None:
         import asyncio
 

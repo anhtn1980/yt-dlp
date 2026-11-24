@@ -73,10 +73,25 @@
       <ul id="queue" class="video-list queue"></ul>
     </section>
 
+    <section id="library-view" class="channel">
+      <div class="eyebrow">LIBRARY</div>
+      <div class="download-card">
+        <div class="folder-row">
+          <label for="lib-folder">THƯ MỤC</label>
+          <select id="lib-folder"></select>
+          <button class="paste-btn" id="lib-refresh" type="button">Tải lại</button>
+        </div>
+        <video id="player" class="player" controls preload="metadata"></video>
+        <div id="now-playing" class="vi-meta">Chưa chọn video.</div>
+        <ul id="lib-list" class="video-list"></ul>
+      </div>
+    </section>
+
     <footer><span>Powered by yt-dlp</span><span>Runs on your device · No cloud upload</span></footer>
   </main>
   <div id="toast" class="toast" role="status"></div>
   <script src="/static/app.js" defer></script>
   <script src="/static/channel.js" defer></script>
+  <script src="/static/library.js" defer></script>
 </body>
 </html>

@@ -143,6 +143,7 @@
           v.downloading = { ...v.downloading, [ui.format]: false };
           state.metas.get(ui.id).textContent = metaText(v);
           state.tasks.delete(id);
+          window.dispatchEvent(new Event("library-changed"));
         } else if (t.state === "error") {
           ui.status.textContent = "error: " + (t.error || "");
           ui.status.classList.add("err");

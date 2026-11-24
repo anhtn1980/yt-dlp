@@ -1,6 +1,7 @@
 """FastAPI backend for the yt-dlp Web UI (M1)."""
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import json
 import logging
@@ -47,6 +48,7 @@ tasks_lock = threading.Lock()
 LIBRARY_FILE = DOWNLOAD_DIR / ".library.json"
 library_lock = threading.Lock()
 _YT_ID = re.compile(r"(?:[?&]v=|youtu\.be/|/shorts/|/embed/|/live/)([\w-]{11})")
+_TASK_PREFIX = re.compile(r"^[0-9a-f]{32}-")
 ACTIVE_STATES = {"queued", "starting", "downloading", "processing"}
 
 app = FastAPI(
@@ -492,6 +494,51 @@ async def create_batch(request: BatchRequest) -> dict[str, Any]:
         seen.add(key)
         queued.append({"task_id": queue_download(u, request.format, batch, request.overwrite, folder), "url": u})
     return {"tasks": queued, "skipped": skipped}
+
+
+def library_entries() -> list[dict[str, Any]]:
+    """Downloaded files recorded by the app that still exist on disk."""
+    with library_lock:
+        library = _load_library()
+    entries = []
+    for lib_key, entry in library.items():
+        path = DOWNLOAD_DIR / entry["filename"]
+        if not path.is_file():
+            continue
+        entries.append({
+            "id": hashlib.sha1(lib_key.encode()).hexdigest()[:16],
+            "title": _TASK_PREFIX.sub("", path.stem),
+            "format": lib_key.rpartition(":")[2],
+            "path": path,
+            "mtime": path.stat().st_mtime,
+        })
+    return entries
+
+
+def folder_label(folder: Path) -> str:
+    try:
+        relative = folder.resolve().relative_to(DOWNLOAD_DIR.resolve())
+    except ValueError:
+        return str(folder)
+    return str(relative) if str(relative) != "." else "downloads"
+
+
+@app.get("/api/library")
+async def library() -> dict[str, Any]:
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for entry in sorted(library_entries(), key=lambda e: e["mtime"], reverse=True):
+        groups.setdefault(folder_label(entry["path"].parent), []).append(
+            {key: entry[key] for key in ("id", "title", "format")})
+    return {"folders": [{"folder": name, "items": items} for name, items in groups.items()]}
+
+
+@app.get("/api/library/play/{entry_id}")
+async def library_play(entry_id: str) -> FileResponse:
+    # Only files recorded in the library can be played, never arbitrary paths.
+    for entry in library_entries():
+        if entry["id"] == entry_id:
+            return FileResponse(entry["path"])
+    raise HTTPException(status_code=404, detail="File not found in library.")
 
 
 @app.get("/")
