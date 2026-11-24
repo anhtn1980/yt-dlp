@@ -277,17 +277,23 @@ def record_download(key: str, media_type: str, filename: str) -> None:
         temp.replace(LIBRARY_FILE)
 
 
+def is_in_progress(key: str, media_type: str) -> bool:
+    with tasks_lock:
+        return any(
+            task["media_type"] == media_type and task["state"] in ACTIVE_STATES
+            and video_key(task["url"]) == key
+            for task in tasks.values()
+        )
+
+
 def find_duplicate(url: str, media_type: str) -> tuple[str, str] | None:
     """Return ("downloaded", filename) or ("in_progress", "") if this video+format already exists or is running."""
     key = video_key(url)
     filename = downloaded_file(key, media_type)
     if filename:
         return "downloaded", filename
-    with tasks_lock:
-        for task in tasks.values():
-            if (task["media_type"] == media_type and task["state"] in ACTIVE_STATES
-                    and video_key(task["url"]) == key):
-                return "in_progress", ""
+    if is_in_progress(key, media_type):
+        return "in_progress", ""
     return None
 
 
@@ -424,6 +430,7 @@ def list_channel(url: str, offset: int, limit: int) -> dict[str, Any]:
             "thumbnail": thumbnails[0]["url"] if thumbnails else f"https://i.ytimg.com/vi/{entry['id']}/mqdefault.jpg",
             "url": entry.get("url") or f"https://www.youtube.com/watch?v={entry['id']}",
             "downloaded": {fmt: downloaded_file(entry["id"], fmt) is not None for fmt in ("mp4", "mp3")},
+            "downloading": {fmt: is_in_progress(entry["id"], fmt) for fmt in ("mp4", "mp3")},
         })
     return {
         "channel": info.get("title") or info.get("uploader"),

@@ -24,8 +24,14 @@
   function updateCount() { $("library-count").textContent = `${selected().length}/${state.items.size} đã chọn`; }
 
   function metaText(v) {
-    const done = ["mp4", "mp3"].filter(f => v.downloaded && v.downloaded[f]).map(f => "✓ " + f.toUpperCase() + " đã tải");
-    return [duration(v.duration), date(v.upload_date), ...done].filter(Boolean).join(" · ");
+    const label = f => {
+      const n = f.toUpperCase();
+      if (v.downloaded && v.downloaded[f]) return "✓ " + n + " đã tải";
+      if (v.downloading && v.downloading[f]) return "⏳ " + n + " đang tải";
+      return null;
+    };
+    const status = ["mp4", "mp3"].map(label).filter(Boolean);
+    return [duration(v.duration), date(v.upload_date), status.length ? status.join(" · ") : "Chưa tải"].filter(Boolean).join(" · ");
   }
 
   function addRows(items) {
@@ -109,6 +115,8 @@
           el("div", { className: "vi-title", textContent: `${format.toUpperCase()} · ${v.title || v.id}` }),
           el("div", { className: "vi-meta" }, status, " ", link))));
       state.tasks.set(t.task_id, { status, link, id: v.id, format });
+      v.downloading = { ...(v.downloading || {}), [format]: true };
+      state.metas.get(v.id).textContent = metaText(v);
     });
     if (data.tasks.length && !state.polling) state.polling = setInterval(poll, 1500);
     return data.skipped;
@@ -126,11 +134,15 @@
           ui.link.classList.remove("hidden");
           const v = state.items.get(ui.id);
           v.downloaded = { ...(v.downloaded || {}), [ui.format]: true };
+          v.downloading = { ...v.downloading, [ui.format]: false };
           state.metas.get(ui.id).textContent = metaText(v);
           state.tasks.delete(id);
         } else if (t.state === "error") {
           ui.status.textContent = "error: " + (t.error || "");
           ui.status.classList.add("err");
+          const v = state.items.get(ui.id);
+          v.downloading = { ...v.downloading, [ui.format]: false };
+          state.metas.get(ui.id).textContent = metaText(v);
           state.tasks.delete(id);
         }
       } catch { /* retry on next tick */ }

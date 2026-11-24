@@ -250,6 +250,13 @@ class DuplicateDetectionTests(unittest.TestCase):
         self.assertEqual([x["reason"] for x in result["skipped"]], ["downloaded", "in_progress", "in_progress"])
         self.assertEqual(result["skipped"][0]["filename"], "old.mp4")
 
+    def test_is_in_progress_only_for_active_same_format_tasks(self) -> None:
+        task_id = main.queue_download("https://www.youtube.com/watch?v=CCCCCCCCCCC", "mp4")
+        self.assertTrue(main.is_in_progress("CCCCCCCCCCC", "mp4"))
+        self.assertFalse(main.is_in_progress("CCCCCCCCCCC", "mp3"))
+        main.tasks[task_id]["state"] = "error"
+        self.assertFalse(main.is_in_progress("CCCCCCCCCCC", "mp4"))
+
     def test_overwrite_queues_downloaded_video(self) -> None:
         import asyncio
 
