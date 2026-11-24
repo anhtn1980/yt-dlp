@@ -69,8 +69,14 @@
     }
   }
 
+  const MAX_BATCH = 100; // server limit per request
   async function enqueue(ids, format) {
-    if (!ids.length) return;
+    for (let i = 0; i < ids.length; i += MAX_BATCH) {
+      await enqueueChunk(ids.slice(i, i + MAX_BATCH), format);
+    }
+  }
+
+  async function enqueueChunk(ids, format) {
     const urls = ids.map(id => state.items.get(id).url);
     const data = await post("/api/download/batch", { urls, format });
     data.tasks.forEach((t, i) => {
