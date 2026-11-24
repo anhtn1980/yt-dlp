@@ -89,16 +89,21 @@ class CocCocCookieSnapshotTests(unittest.TestCase):
     def test_open_ydl_retries_without_browser_cookies_on_decrypt_failure(self) -> None:
         calls: list[dict] = []
 
-        def fake_ydl(opts):
-            calls.append(opts)
-            if "cookiesfrombrowser" in opts:
-                raise main.yt_dlp.utils.DownloadError("Failed to decrypt with DPAPI")
-            return "ydl"
+        class FakeYDL:
+            def __init__(self, opts):
+                calls.append(opts)
+                self.opts = opts
 
-        with patch.object(main.yt_dlp, "YoutubeDL", side_effect=fake_ydl):
+            @property
+            def cookiejar(self):
+                if "cookiesfrombrowser" in self.opts:
+                    raise main.yt_dlp.utils.DownloadError("Failed to decrypt with DPAPI")
+                return object()
+
+        with patch.object(main.yt_dlp, "YoutubeDL", FakeYDL):
             result = main.open_ydl({"quiet": True, "cookiesfrombrowser": ("chrome",)})
 
-        self.assertEqual(result, "ydl")
+        self.assertEqual(result.opts, {"quiet": True})
         self.assertEqual(calls[1], {"quiet": True})
 
     def test_cookie_options_point_to_temporary_snapshot(self) -> None:

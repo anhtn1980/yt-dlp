@@ -197,7 +197,10 @@ def coccoc_cookie_options(options: dict[str, Any]) -> Iterator[dict[str, Any]]:
 def open_ydl(options: dict[str, Any]) -> yt_dlp.YoutubeDL:
     """Create YoutubeDL; if browser cookies cannot be decrypted, retry without them."""
     try:
-        return yt_dlp.YoutubeDL(options)
+        ydl = yt_dlp.YoutubeDL(options)
+        if "cookiesfrombrowser" in options:
+            ydl.cookiejar  # loaded lazily; force it now so decryption errors surface here
+        return ydl
     except yt_dlp.utils.DownloadError as exc:
         if "cookiesfrombrowser" not in options:
             raise
