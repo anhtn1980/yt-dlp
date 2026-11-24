@@ -45,6 +45,7 @@ logger = logging.getLogger("yt-dlp-web-ui")
 executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="yt-dlp")
 tasks: dict[str, dict[str, Any]] = {}
 tasks_lock = threading.Lock()
+cancel_events: dict[str, threading.Event] = {}
 LIBRARY_FILE = DOWNLOAD_DIR / ".library.json"
 library_lock = threading.Lock()
 _YT_ID = re.compile(r"(?:[?&]v=|youtu\.be/|/shorts/|/embed/|/live/)([\w-]{11})")
@@ -68,6 +69,10 @@ class ChannelListRequest(BaseModel):
     url: str = Field(min_length=8, max_length=4096)
     offset: int = Field(default=0, ge=0)
     limit: int = Field(default=50, ge=1, le=100)
+
+
+class CancelRequest(BaseModel):
+    task_ids: list[str]
 
 
 class BatchRequest(BaseModel):
@@ -325,6 +330,9 @@ def update_task(task_id: str, **changes: Any) -> None:
 
 def progress_hook(task_id: str):
     def hook(data: dict[str, Any]) -> None:
+        cancel = cancel_events.get(task_id)
+        if cancel is not None and cancel.is_set():
+            raise yt_dlp.utils.DownloadCancelled()
         status = data.get("status")
         if status == "downloading":
             total = data.get("total_bytes") or data.get("total_bytes_estimate")
@@ -347,6 +355,10 @@ def progress_hook(task_id: str):
 def run_download(task_id: str, url: str, media_type: str, batch: bool = False, overwrite: bool = False, folder: Path | None = None) -> None:
     target = folder or DOWNLOAD_DIR
     prefix = f"{task_id}-"
+    cancel = cancel_events.setdefault(task_id, threading.Event())
+    if cancel.is_set():
+        update_task(task_id, state="cancelled", message="Cancelled.")
+        return
     options: dict[str, Any] = {
         "outtmpl": str(target / (prefix + "%(title).160B.%(ext)s")),
         "noplaylist": True,
@@ -411,12 +423,21 @@ def run_download(task_id: str, url: str, media_type: str, batch: bool = False, o
             message="Your file is ready.",
         )
     except Exception as exc:  # yt-dlp raises several extractor/postprocessor exception types
+        if cancel.is_set():
+            for leftover in target.glob(prefix + "*"):
+                try:
+                    leftover.unlink()
+                except OSError:
+                    pass
+            update_task(task_id, state="cancelled", message="Cancelled.")
+            return
         logger.exception("Download task %s failed", task_id)
         update_task(task_id, state="error", error=str(exc)[:500], message="Download failed.")
 
 
 def queue_download(url: str, media_type: str, batch: bool = False, overwrite: bool = False, folder: Path | None = None) -> str:
     task_id = uuid.uuid4().hex
+    cancel_events[task_id] = threading.Event()
     with tasks_lock:
         tasks[task_id] = {
             "task_id": task_id,
@@ -539,6 +560,22 @@ async def library_play(entry_id: str) -> FileResponse:
         if entry["id"] == entry_id:
             return FileResponse(entry["path"])
     raise HTTPException(status_code=404, detail="File not found in library.")
+
+
+@app.post("/api/download/cancel")
+async def cancel_downloads(request: CancelRequest) -> dict[str, list[str]]:
+    """Stop queued or running downloads. Tasks that already finished are left alone."""
+    cancelled = []
+    with tasks_lock:
+        for task_id in request.task_ids:
+            task = tasks.get(task_id)
+            if not task or task["state"] not in ACTIVE_STATES or task["state"] == "processing":
+                continue
+            cancel_events[task_id].set()
+            if task["state"] == "queued":
+                task.update(state="cancelled", message="Cancelled.")
+            cancelled.append(task_id)
+    return {"cancelled": cancelled}
 
 
 @app.get("/")

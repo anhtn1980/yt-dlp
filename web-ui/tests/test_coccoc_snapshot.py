@@ -286,6 +286,31 @@ class DuplicateDetectionTests(unittest.TestCase):
         with self.assertRaises(main.HTTPException):
             asyncio.run(main.library_play("deadbeefdeadbeef"))
 
+    def test_cancel_marks_queued_and_signals_running_but_not_finished(self) -> None:
+        import asyncio
+
+        queued = main.queue_download("https://www.youtube.com/watch?v=QQQQQQQQQQQ", "mp4")
+        running = main.queue_download("https://www.youtube.com/watch?v=RRRRRRRRRRR", "mp4")
+        main.tasks[running]["state"] = "downloading"
+        done = main.queue_download("https://www.youtube.com/watch?v=DDDDDDDDDDD", "mp4")
+        main.tasks[done]["state"] = "completed"
+
+        result = asyncio.run(main.cancel_downloads(main.CancelRequest(task_ids=[queued, running, done, "nope"])))
+
+        self.assertEqual(result["cancelled"], [queued, running])
+        self.assertEqual(main.tasks[queued]["state"], "cancelled")
+        self.assertTrue(main.cancel_events[running].is_set())
+        self.assertEqual(main.tasks[done]["state"], "completed")
+        self.assertFalse(main.is_in_progress("QQQQQQQQQQQ", "mp4"))
+
+    def test_progress_hook_raises_when_cancelled(self) -> None:
+        task_id = main.queue_download("https://www.youtube.com/watch?v=HHHHHHHHHHH", "mp4")
+        hook = main.progress_hook(task_id)
+        hook({"status": "downloading", "downloaded_bytes": 1, "total_bytes": 10})  # no cancel: fine
+        main.cancel_events[task_id].set()
+        with self.assertRaises(main.yt_dlp.utils.DownloadCancelled):
+            hook({"status": "downloading", "downloaded_bytes": 2, "total_bytes": 10})
+
     def test_overwrite_queues_downloaded_video(self) -> None:
         import asyncio
 

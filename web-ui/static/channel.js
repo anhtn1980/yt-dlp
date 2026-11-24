@@ -43,6 +43,7 @@
       case "active": return st.percent == null ? `${n} đang tải…` : `${n} ${Math.round(st.percent)}%`;
       case "processing": return `${n} đang xử lý…`;
       case "error": return `${n} lỗi`;
+      case "cancelled": return `${n} đã dừng`;
       default: return `${n} chưa tải`;
     }
   }
@@ -54,6 +55,11 @@
       const cls = { done: "done", error: "err" }[st.state] || "";
       const chip = el("span", { className: "chip " + cls, textContent: chipText(f, st) });
       if (st.state === "active" && st.percent != null) chip.style.setProperty("--p", Math.round(st.percent) + "%");
+      if (["queued", "active"].includes(st.state) && st.taskId) {
+        const stop = el("button", { type: "button", className: "chip-x", textContent: "✕", title: "Dừng tải" });
+        stop.addEventListener("click", () => cancel([st.taskId]));
+        chip.append(" ", stop);
+      }
       if (st.state === "done" && st.taskId) {
         chip.append(" ", el("a", { href: "/api/download/file/" + st.taskId, textContent: "↓", title: "Tải file về" }));
       }
@@ -155,9 +161,17 @@
       state.tasks.set(t.task_id, { id, format });
       renderStatus(id);
     });
+    syncCancelAll();
     if (data.tasks.length && !state.polling) state.polling = setInterval(poll, 1500);
     return data.skipped;
   }
+
+  async function cancel(taskIds) {
+    try { await post("/api/download/cancel", { task_ids: taskIds }); } catch (e) { alert(e.message); }
+    poll();
+  }
+
+  function syncCancelAll() { $("cancel-all").classList.toggle("hidden", !state.tasks.size); }
 
   async function poll() {
     for (const [taskId, ui] of state.tasks) {
@@ -165,19 +179,21 @@
         const t = await (await fetch("/api/download/status/" + taskId)).json();
         const st = state.items.get(ui.id).fmt[ui.format];
         st.percent = t.percent;
-        st.state = { completed: "done", error: "error", processing: "processing", downloading: "active" }[t.state] || "queued";
+        st.state = { completed: "done", error: "error", cancelled: "cancelled", processing: "processing", downloading: "active" }[t.state] || "queued";
         if (t.state === "error") st.error = t.error;
         renderStatus(ui.id);
-        if (t.state === "completed" || t.state === "error") {
+        if (["completed", "error", "cancelled"].includes(t.state)) {
           state.tasks.delete(taskId);
           if (t.state === "completed") window.dispatchEvent(new Event("library-changed"));
         }
       } catch { /* retry on next tick */ }
     }
+    syncCancelAll();
     if (!state.tasks.size) { clearInterval(state.polling); state.polling = null; }
   }
 
   $("channel-form").addEventListener("submit", e => { e.preventDefault(); loadList(false); });
+  $("cancel-all").addEventListener("click", () => cancel([...state.tasks.keys()]));
   $("load-more").addEventListener("click", () => loadList(true));
   $("select-all").addEventListener("change", e => {
     document.querySelectorAll(".vi-check").forEach(c => { c.checked = e.target.checked; });
