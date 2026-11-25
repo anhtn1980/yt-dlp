@@ -9,7 +9,7 @@ Provide a small, responsive web interface around the existing yt-dlp project. A 
 - Keep the upstream yt-dlp engine intact; application code lives in the separate `web-ui/` directory.
 - Backend: Python 3.10+ and FastAPI. Use yt-dlp as a Python library rather than shelling out to an unrelated binary.
 - Frontend: semantic HTML, modern CSS and vanilla JavaScript for the first release; no frontend build chain is required.
-- Default bind address: `127.0.0.1`; default port: `8080`.
+- Default bind address: `127.0.0.1`; default port: `8765`.
 - LAN access is an explicit opt-in, not the default. A LAN deployment must be restricted to a trusted network and protected by an access token before download endpoints are exposed.
 - Download output is stored under a configurable `downloads/` directory. Never accept an arbitrary output path from the browser.
 - FFmpeg is required for reliable MP4 merging and MP3 extraction. Detect and report its absence clearly.
@@ -49,7 +49,7 @@ The download and metadata routes are intentionally not implemented in M0. Their 
 
 ## Runtime modes
 
-- Local: `127.0.0.1:8080` — recommended default.
+- Local: `127.0.0.1:8765` — recommended default.
 - LAN: explicit opt-in to bind to a LAN interface or `0.0.0.0`; require authentication before enabling remote task operations.
 
 ## Out of scope for M0

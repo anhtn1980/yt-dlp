@@ -13,10 +13,10 @@ For normal use, double-click `run-web-ui.bat` from the repository root. The laun
 
 - requires the `dev` branch and refuses to overwrite uncommitted local changes;
 - pulls the latest `origin/dev` changes with fast-forward only;
-- detects an existing listener on port 8080 and asks before stopping it, preventing an old server from continuing to serve the UI;
+- detects an existing listener on port 8765 and asks before stopping it, preventing an old server from continuing to serve the UI;
 - creates the virtual environment if needed, checks dependencies and FFmpeg, then starts the server.
 
-The running source revision is shown at `http://127.0.0.1:8080/api/health`. Check its `revision` field if you need to confirm which code is serving the page.
+The running source revision is shown at `http://127.0.0.1:8765/api/health`. Check its `revision` field if you need to confirm which code is serving the page.
 
 For manual setup from the repository root in PowerShell:
 
@@ -25,10 +25,10 @@ py -3 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 python -m pip install -r web-ui\requirements.txt
-python -m uvicorn app.main:app --app-dir web-ui --host 127.0.0.1 --port 8080
+python -m uvicorn app.main:app --app-dir web-ui --host 127.0.0.1 --port 8765
 ```
 
-Open http://127.0.0.1:8080. The health endpoint is http://127.0.0.1:8080/api/health.
+Open http://127.0.0.1:8765. The health endpoint is http://127.0.0.1:8765/api/health.
 
 ## YouTube sign-in with Cốc Cốc
 

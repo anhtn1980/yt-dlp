@@ -45,14 +45,14 @@ if errorlevel 1 (
 for /f %%H in ('git rev-parse --short HEAD') do set "BUILD_REVISION=%%H"
 set "YT_DLP_WEB_UI_REVISION=%BUILD_REVISION%"
 echo Running source revision: %BUILD_REVISION%
-echo Verify at http://127.0.0.1:8080/api/health
+echo Verify at http://127.0.0.1:8765/api/health
 echo.
 
 REM Detect an existing listener so the user does not accidentally keep using an old server.
 set "PORT_PID="
-for /f "tokens=5" %%P in ('netstat -ano ^| findstr /R /C:":8080 .*LISTENING"') do set "PORT_PID=%%P"
+for /f "tokens=5" %%P in ('netstat -ano ^| findstr /R /C:":8765 .*LISTENING"') do set "PORT_PID=%%P"
 if defined PORT_PID (
-    echo [NOTICE] Port 8080 is already used by PID %PORT_PID%.
+    echo [NOTICE] Port 8765 is already used by PID %PORT_PID%.
     tasklist /FI "PID eq %PORT_PID%"
     choice /C YN /M "Stop this process so the updated Web UI can start"
     if errorlevel 2 (
@@ -109,14 +109,14 @@ if errorlevel 1 (
     echo FFmpeg found.
 )
 
-echo [5/5] Starting Web UI at http://127.0.0.1:8080
+echo [5/5] Starting Web UI at http://127.0.0.1:8765
 echo Keep this window open while using the application.
 echo Press Ctrl+C to stop the server.
 echo.
 
-start "" powershell.exe -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 2; Start-Process 'http://127.0.0.1:8080'"
+start "" powershell.exe -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 2; Start-Process 'http://127.0.0.1:8765'"
 
-".venv\Scripts\python.exe" -m uvicorn app.main:app --app-dir "web-ui" --host 127.0.0.1 --port 8080
+".venv\Scripts\python.exe" -m uvicorn app.main:app --app-dir "web-ui" --host 127.0.0.1 --port 8765
 if errorlevel 1 (
     echo.
     echo [ERROR] The Web UI stopped unexpectedly.
