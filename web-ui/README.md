@@ -43,9 +43,18 @@ $env:COCCOC_PROFILE_PATH = "$env:LOCALAPPDATA\CocCoc\Browser\User Data\Profile 1
 .\run-web-ui.bat
 ```
 
+If Cốc Cốc locks its cookie database while running, you can use a local Netscape-format `cookies.txt` export instead. Export cookies from the browser profile that can actually play the members-only video, following [yt-dlp's YouTube cookie guidance](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies). Store the file outside this repository, then start the server from the same PowerShell window:
+
+```powershell
+$env:YT_DLP_COOKIES_FILE = "C:\path\to\your\cookies.txt"
+.\run-web-ui.bat
+```
+
+The app reads a temporary copy of the export for each operation and does not modify the original file. The file contains login credentials: keep it local, do not send it to anyone, and remove it when you no longer need it. Unset the variable with `Remove-Item Env:YT_DLP_COOKIES_FILE` to return to direct Cốc Cốc profile reading.
+
 ### Cookie snapshot behavior
 
-The app no longer asks yt-dlp to copy the live browser database directly. Before each metadata or download operation, it creates a temporary SQLite backup of the cookie database using SQLite's backup API (so committed WAL data is included), and copies the profile's `Local State` encryption metadata alongside it. yt-dlp reads from that temporary profile snapshot. The temporary directory is removed when the operation finishes.
+When `YT_DLP_COOKIES_FILE` is unset, the app no longer asks yt-dlp to copy the live browser database directly. Before each metadata or download operation, it creates a temporary SQLite backup of the cookie database using SQLite's backup API (so committed WAL data is included), and copies the profile's `Local State` encryption metadata alongside it. yt-dlp reads from that temporary profile snapshot. The temporary directory is removed when the operation finishes.
 
 This is designed to avoid the Windows file-copy failure that can happen while Cốc Cốc is running. It does not bypass YouTube sign-in, bot checks, DRM or other access controls. If Windows or the browser prevents SQLite from opening the database even for a read-only snapshot, the app returns an actionable error; close Cốc Cốc completely and retry.
 

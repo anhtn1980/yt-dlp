@@ -8,6 +8,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import yt_dlp
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app import main  # noqa: E402
@@ -102,6 +104,31 @@ class CocCocCookieSnapshotTests(unittest.TestCase):
                     temporary_profile = snapshot_profile
 
                 self.assertFalse(temporary_profile.exists())
+
+    def test_exported_cookie_file_is_used_without_changing_original(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "my cookies.txt"
+            original = "# Netscape HTTP Cookie File\n.example.com\tTRUE\t/\tTRUE\t0\tsession\ttest-value\n"
+            source.write_text(original, encoding="utf-8")
+            with patch.dict("os.environ", {"YT_DLP_COOKIES_FILE": str(source)}):
+                with main.coccoc_cookie_options({"quiet": True}) as options:
+                    snapshot = Path(options["cookiefile"])
+                    self.assertTrue(snapshot.is_file())
+                    self.assertNotEqual(snapshot, source)
+                    self.assertNotIn("cookiesfrombrowser", options)
+                    with yt_dlp.YoutubeDL(options) as ydl:
+                        self.assertEqual(len(ydl.cookiejar), 1)
+                self.assertFalse(snapshot.exists())
+            self.assertEqual(source.read_text(encoding="utf-8"), original)
+
+    def test_exported_cookie_file_rejects_wrong_format(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "cookies.txt"
+            source.write_text("not a Netscape cookie file\n", encoding="utf-8")
+            with patch.dict("os.environ", {"YT_DLP_COOKIES_FILE": str(source)}):
+                with self.assertRaisesRegex(ValueError, "Netscape cookies.txt format"):
+                    with main.coccoc_cookie_options({}):
+                        pass
 
 
 if __name__ == "__main__":

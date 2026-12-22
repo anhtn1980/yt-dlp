@@ -134,6 +134,21 @@ def coccoc_cookie_options(options: dict[str, Any]) -> Iterator[dict[str, Any]]:
     encryption metadata. Temporary sensitive files are removed on exit.
     """
     configured = dict(options)
+    cookie_file = os.environ.get("YT_DLP_COOKIES_FILE")
+    if cookie_file:
+        source = Path(cookie_file).expanduser().resolve()
+        if not source.is_file():
+            raise FileNotFoundError(f"Configured cookies.txt file was not found: {source}")
+        with source.open("r", encoding="utf-8-sig") as handle:
+            header = handle.readline().strip()
+        if header not in {"# Netscape HTTP Cookie File", "# HTTP Cookie File"}:
+            raise ValueError("Configured cookies file must use the Netscape cookies.txt format.")
+        with tempfile.TemporaryDirectory(prefix="yt-dlp-cookies-") as temp_root:
+            snapshot_file = Path(temp_root) / "cookies.txt"
+            shutil.copyfile(source, snapshot_file)
+            configured["cookiefile"] = str(snapshot_file)
+            yield configured
+        return
     if not COCCOC_PROFILE_DIR.is_dir():
         yield configured
         return
