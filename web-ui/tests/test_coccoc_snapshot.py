@@ -259,8 +259,8 @@ class DuplicateDetectionTests(unittest.TestCase):
 
     def test_resolve_folder_rules(self) -> None:
         self.assertEqual(main.resolve_folder(""), self.root)
-        sub = main.resolve_folder("Kenh A")
-        self.assertEqual(sub, self.root / "Kenh A")
+        sub = main.resolve_folder("Kênh  A")
+        self.assertEqual(sub, self.root / "Kenh-A")
         self.assertTrue(sub.is_dir())
         with tempfile.TemporaryDirectory() as other:
             self.assertEqual(main.resolve_folder(other), Path(other))

@@ -312,14 +312,32 @@ def find_duplicate(url: str, media_type: str) -> tuple[str, str] | None:
     return None
 
 
+def download_name(name: str) -> str:
+    name = name.translate(str.maketrans("đĐ", "dD"))
+    name = "".join(c for c in unicodedata.normalize("NFD", name) if not unicodedata.combining(c))
+    name = "-".join(name.strip(" .").split()) or "Video"
+    if re.match(r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)", name, re.I):
+        name = "_" + name
+    return name
+
+
 def resolve_folder(raw: str) -> Path:
     """Folder for a download list: empty = downloads/, relative = inside downloads/, absolute = as given."""
     raw = (raw or "").strip()
     if not raw:
         return DOWNLOAD_DIR
     path = Path(raw)
-    if not path.is_absolute():
-        path = DOWNLOAD_DIR / path
+    if ".." in path.parts:
+        raise HTTPException(status_code=400, detail="Folder must not contain '..'.")
+    if path.is_absolute() and path.name:
+        base = path.parent
+        while not base.exists() and base != base.parent:
+            base = base.parent
+        path = base.joinpath(*(download_name(p) for p in path.relative_to(base).parts))
+    elif not path.is_absolute():
+        if path.anchor:
+            raise HTTPException(status_code=400, detail="Use a full path or a relative folder name.")
+        path = DOWNLOAD_DIR.joinpath(*(download_name(p) for p in path.parts))
         if DOWNLOAD_DIR.resolve() not in path.resolve().parents:
             raise HTTPException(status_code=400, detail="A relative folder must stay inside the downloads folder.")
     try:
@@ -375,14 +393,10 @@ def processing_hook(task_id: str):
 
 
 def publish_download(path: Path, prefix: str) -> Path:
-    title = path.stem.removeprefix(prefix).translate(str.maketrans("đĐ", "dD"))
-    title = "".join(c for c in unicodedata.normalize("NFD", title) if not unicodedata.combining(c))
-    title = " ".join(title.split()).strip(" .") or "Video"
-    if re.match(r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)", title, re.I):
-        title = "_" + title
+    title = download_name(path.stem.removeprefix(prefix))
     number = 1
     while True:
-        suffix = "" if number == 1 else f" ({number})"
+        suffix = "" if number == 1 else f"-{number}"
         dest = path.with_name(title + suffix + path.suffix)
         try:
             dest.touch(exist_ok=False)
