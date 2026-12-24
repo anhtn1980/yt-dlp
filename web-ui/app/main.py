@@ -454,6 +454,7 @@ def run_download(task_id: str, url: str, media_type: str, batch: bool = False, o
         "quiet": True,
         "no_warnings": True,
         "progress_hooks": [progress_hook(task_id)],
+        "concurrent_fragment_downloads": 4,
         "postprocessor_hooks": [processing_hook(task_id)],
         "restrictfilenames": False,
         "windowsfilenames": True,
