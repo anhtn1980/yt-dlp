@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import threading
 import uuid
+import unicodedata
 from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -373,6 +374,29 @@ def processing_hook(task_id: str):
     return hook
 
 
+def publish_download(path: Path, prefix: str) -> Path:
+    title = path.stem.removeprefix(prefix).translate(str.maketrans("đĐ", "dD"))
+    title = "".join(c for c in unicodedata.normalize("NFD", title) if not unicodedata.combining(c))
+    title = " ".join(title.split()).strip(" .") or "Video"
+    if re.match(r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)", title, re.I):
+        title = "_" + title
+    number = 1
+    while True:
+        suffix = "" if number == 1 else f" ({number})"
+        dest = path.with_name(title + suffix + path.suffix)
+        try:
+            dest.touch(exist_ok=False)
+        except FileExistsError:
+            number += 1
+            continue
+        try:
+            path.replace(dest)
+        except OSError:
+            dest.unlink(missing_ok=True)
+            raise
+        return dest
+
+
 def fit_mp4(path: Path, limit: int, cancel: threading.Event) -> None:
     if path.stat().st_size <= limit:
         return
@@ -417,7 +441,7 @@ def run_download(task_id: str, url: str, media_type: str, batch: bool = False, o
         "no_warnings": True,
         "progress_hooks": [progress_hook(task_id)],
         "postprocessor_hooks": [processing_hook(task_id)],
-        "restrictfilenames": True,
+        "restrictfilenames": False,
         "windowsfilenames": True,
     }
     if batch:
@@ -464,12 +488,13 @@ def run_download(task_id: str, url: str, media_type: str, batch: bool = False, o
                 output.unlink(missing_ok=True)
                 raise
         previous = downloaded_file(key, media_type)
+        output = publish_download(output, prefix)
         try:
             stored = str(output.relative_to(DOWNLOAD_DIR.resolve()))
         except ValueError:
             stored = str(output)
         record_download(key, media_type, stored)
-        if overwrite and previous and previous != output.name:
+        if overwrite and previous and (DOWNLOAD_DIR / previous).resolve() != output:
             try:
                 (DOWNLOAD_DIR / previous).unlink()
             except OSError:
