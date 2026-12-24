@@ -32,6 +32,12 @@
           <input id="video-url" name="url" type="url" placeholder="https://www.youtube.com/watch?v=..." autocomplete="url" required>
           <button class="paste-btn" id="paste-btn" type="button" title="Dán từ clipboard" aria-label="Dán link">Paste</button>
         </div>
+        <div class="folder-row">
+          <label for="single-height">MP4 · Độ phân giải tối đa</label>
+          <select id="single-height"><option value="">Tự động</option><option value="1080">1080p</option><option value="720">720p</option><option value="480">480p</option><option value="360">360p</option></select>
+          <label for="single-mb">MB tối đa / video</label>
+          <input id="single-mb" type="number" min="1" max="100000" step="1" placeholder="Không giới hạn">
+        </div>
         <div class="actions">
           <button class="action action-primary" type="submit" data-format="mp4"><span class="action-icon">▣</span><span>GET MP4</span><small>Video</small></button>
           <button class="action action-secondary" type="submit" data-format="mp3"><span class="action-icon">♫</span><span>GET MP3</span><small>Audio</small></button>
@@ -68,6 +74,12 @@
         <div class="folder-row">
           <label for="save-folder">THƯ MỤC LƯU</label>
           <input id="save-folder" type="text" placeholder="Tên thư mục trong downloads, hoặc đường dẫn đầy đủ, vd D:\Video\Kenh">
+        </div>
+        <div class="folder-row">
+          <label for="channel-height">MP4 · Độ phân giải tối đa</label>
+          <select id="channel-height"><option value="">Tự động</option><option value="1080">1080p</option><option value="720">720p</option><option value="480">480p</option><option value="360">360p</option></select>
+          <label for="channel-mb">MB tối đa / video</label>
+          <input id="channel-mb" type="number" min="1" max="100000" step="1" placeholder="Không giới hạn">
         </div>
         <div class="library-bar">
           <label><input type="checkbox" id="select-all"> Chọn tất cả</label>

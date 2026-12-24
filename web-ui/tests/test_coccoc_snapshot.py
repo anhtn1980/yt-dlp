@@ -201,7 +201,7 @@ class ChannelManagerTests(unittest.TestCase):
         self.assertEqual(main.tasks[task_id]["state"], "queued")
         self.assertEqual(main.tasks[task_id]["url"], "https://www.youtube.com/watch?v=a1")
         executor.submit.assert_called_once_with(
-            main.run_download, task_id, "https://www.youtube.com/watch?v=a1", "mp3", True, False, None)
+            main.run_download, task_id, "https://www.youtube.com/watch?v=a1", "mp3", True, False, None, None, None)
 
 
 class DuplicateDetectionTests(unittest.TestCase):

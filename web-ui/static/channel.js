@@ -44,7 +44,7 @@
         const label = { video: "đang tải hình", audio: "đang tải âm thanh" }[st.phase] || "đang tải";
         return `${n} ${label}${st.percent == null ? "…" : " " + Math.round(st.percent) + "%"}`;
       }
-      case "processing": return st.phase === "merging" ? "Đang ghép MP4…" : `${n} đang xử lý…`;
+      case "processing": return { merging: "Đang ghép MP4…", compressing: "Đang nén MP4…" }[st.phase] || `${n} đang xử lý…`;
       case "error": return `${n} lỗi`;
       case "cancelled": return `${n} đã dừng`;
       default: return `${n} chưa tải`;
@@ -152,7 +152,7 @@
     const overwrite = forceOverwrite || $("overwrite").checked;
     const folder = $("save-folder").value.trim();
     localStorage.setItem("folder:" + state.url, folder);
-    const data = await post("/api/download/batch", { urls, format, overwrite, folder });
+    const data = await post("/api/download/batch", { urls, format, overwrite, folder, ...mp4Options("channel", format) });
     if (data.skipped.length && ids.length > 1) {
       $("notice").textContent = `Bỏ qua ${data.skipped.length} video đã tải hoặc đang tải (${format.toUpperCase()}). Bật “Ghi đè video đã tải” để tải lại.`;
       $("notice").classList.remove("hidden");

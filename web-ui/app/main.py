@@ -10,13 +10,14 @@ import re
 import shutil
 import socket
 import sqlite3
+import subprocess
 import tempfile
 import threading
 import uuid
 from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, Literal
 from urllib.parse import urlparse
 
 import yt_dlp
@@ -60,7 +61,12 @@ app = FastAPI(
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
-class URLRequest(BaseModel):
+class MP4Options(BaseModel):
+    max_height: Literal[360, 480, 720, 1080] | None = None
+    max_mb: int | None = Field(default=None, ge=1, le=100000)
+
+
+class URLRequest(MP4Options):
     url: str = Field(min_length=8, max_length=4096)
     overwrite: bool = False
 
@@ -75,7 +81,7 @@ class CancelRequest(BaseModel):
     task_ids: list[str]
 
 
-class BatchRequest(BaseModel):
+class BatchRequest(MP4Options):
     urls: list[str]
     format: str
     overwrite: bool = False
@@ -367,7 +373,37 @@ def processing_hook(task_id: str):
     return hook
 
 
-def run_download(task_id: str, url: str, media_type: str, batch: bool = False, overwrite: bool = False, folder: Path | None = None) -> None:
+def fit_mp4(path: Path, limit: int, cancel: threading.Event) -> None:
+    if path.stat().st_size <= limit:
+        return
+    with tempfile.TemporaryDirectory(dir=path.parent) as work:
+        encoded = Path(work) / "encoded.mp4"
+        duration = float(subprocess.check_output([
+            "ffprobe", "-v", "error", "-show_entries", "format=duration",
+            "-of", "csv=p=0", str(path)], text=True, timeout=60))
+        budget = int(limit * 8 * 0.93 / duration)
+        audio = min(96000, budget // 5)
+        for factor in (1, 0.75):
+            video = int((budget - audio) * factor)
+            if video < 16000:
+                break
+            with subprocess.Popen([
+                "ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(path),
+                "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "libx264", "-b:v", str(video),
+                "-c:a", "aac", "-b:a", str(audio), str(encoded)]) as proc:
+                while proc.poll() is None:
+                    if cancel.wait(0.25):
+                        proc.kill()
+                        raise RuntimeError("Cancelled")
+                if proc.returncode:
+                    raise RuntimeError("FFmpeg không thể nén video.")
+            if 0 < encoded.stat().st_size <= limit:
+                encoded.replace(path)
+                return
+        raise ValueError("Không thể nén video đủ nhỏ. Hãy tăng giới hạn MB.")
+
+
+def run_download(task_id: str, url: str, media_type: str, batch: bool = False, overwrite: bool = False, folder: Path | None = None, max_height: int | None = None, max_mb: int | None = None) -> None:
     target = folder or DOWNLOAD_DIR
     prefix = f"{task_id}-"
     cancel = cancel_events.setdefault(task_id, threading.Event())
@@ -398,7 +434,8 @@ def run_download(task_id: str, url: str, media_type: str, batch: bool = False, o
         })
     else:
         options.update({
-            "format": "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b",
+            "format": "/".join(f + (f"[height<={max_height}]" if max_height else "") + audio
+                               for f, audio in (("bv*[ext=mp4]", "+ba[ext=m4a]"), ("b[ext=mp4]", ""), ("b", ""))),
             "merge_output_format": "mp4",
             "postprocessors": [{
                 "key": "FFmpegVideoConvertor",
@@ -419,6 +456,13 @@ def run_download(task_id: str, url: str, media_type: str, batch: bool = False, o
         if target.resolve() not in output.parents:
             raise RuntimeError("Output path validation failed.")
         key = video_key(url)
+        if media_type == "mp4" and max_mb and output.stat().st_size > max_mb * 1_000_000:
+            update_task(task_id, state="processing", phase="compressing", message="Đang nén MP4…")
+            try:
+                fit_mp4(output, max_mb * 1_000_000, cancel)
+            except Exception:
+                output.unlink(missing_ok=True)
+                raise
         previous = downloaded_file(key, media_type)
         try:
             stored = str(output.relative_to(DOWNLOAD_DIR.resolve()))
@@ -451,7 +495,7 @@ def run_download(task_id: str, url: str, media_type: str, batch: bool = False, o
         update_task(task_id, state="error", error=str(exc)[:500], message="Download failed.")
 
 
-def queue_download(url: str, media_type: str, batch: bool = False, overwrite: bool = False, folder: Path | None = None) -> str:
+def queue_download(url: str, media_type: str, batch: bool = False, overwrite: bool = False, folder: Path | None = None, max_height: int | None = None, max_mb: int | None = None) -> str:
     task_id = uuid.uuid4().hex
     cancel_events[task_id] = threading.Event()
     with tasks_lock:
@@ -465,7 +509,7 @@ def queue_download(url: str, media_type: str, batch: bool = False, overwrite: bo
             "filename": None,
             "error": None,
         }
-    executor.submit(run_download, task_id, url, media_type, batch, overwrite, folder)
+    executor.submit(run_download, task_id, url, media_type, batch, overwrite, folder, max_height, max_mb)
     return task_id
 
 
@@ -529,7 +573,7 @@ async def create_batch(request: BatchRequest) -> dict[str, Any]:
                             "filename": duplicate[1] if duplicate else ""})
             continue
         seen.add(key)
-        queued.append({"task_id": queue_download(u, request.format, batch, request.overwrite, folder), "url": u})
+        queued.append({"task_id": queue_download(u, request.format, batch, request.overwrite, folder, request.max_height, request.max_mb), "url": u})
     return {"tasks": queued, "skipped": skipped}
 
 
@@ -654,7 +698,8 @@ async def create_download(media_type: str, request: URLRequest) -> dict[str, str
         duplicate = find_duplicate(url, media_type)
         if duplicate:
             raise HTTPException(status_code=409, detail=f"DUPLICATE|{duplicate[1]}")
-    return {"task_id": queue_download(url, media_type, overwrite=request.overwrite), "state": "queued"}
+    return {"task_id": queue_download(url, media_type, overwrite=request.overwrite,
+                                      max_height=request.max_height, max_mb=request.max_mb), "state": "queued"}
 
 
 @app.get("/api/download/status/{task_id}")

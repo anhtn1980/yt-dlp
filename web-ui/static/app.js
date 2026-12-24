@@ -51,6 +51,14 @@ function showTask() {
   $("task-error").classList.add("hidden");
   $("download-link").classList.add("hidden");
 }
+function mp4Options(scope, format) {
+  if (format !== "mp4") return {};
+  const size = document.getElementById(scope + "-mb");
+  if (!size.reportValidity()) throw new Error("Dung lượng phải là số nguyên từ 1 đến 100000 MB.");
+  return { max_height: Number(document.getElementById(scope + "-height").value) || null,
+           max_mb: size.valueAsNumber || null };
+}
+
 async function startDownload(url, format, button, overwrite = false) {
   if (pollTimer) clearInterval(pollTimer);
   document.querySelectorAll(".action").forEach(el => el.disabled = true);
@@ -64,7 +72,7 @@ async function startDownload(url, format, button, overwrite = false) {
   $("progress-bar").style.width = "0%";
   try {
     const result = await api("/api/download/" + format, {
-      method: "POST", body: JSON.stringify({ url, overwrite })
+      method: "POST", body: JSON.stringify({ url, overwrite, ...mp4Options("single", format) })
     });
     activeTask = result.task_id;
     pollTimer = setInterval(pollTask, 1000);
