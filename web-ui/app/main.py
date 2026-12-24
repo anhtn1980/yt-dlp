@@ -562,11 +562,24 @@ def folder_label(folder: Path) -> str:
 
 @app.get("/api/library")
 async def library() -> dict[str, Any]:
-    groups: dict[str, list[dict[str, Any]]] = {}
+    groups: dict[Path, list[dict[str, Any]]] = {}
     for entry in sorted(library_entries(), key=lambda e: e["mtime"], reverse=True):
-        groups.setdefault(folder_label(entry["path"].parent), []).append(
+        groups.setdefault(entry["path"].parent.resolve(), []).append(
             {key: entry[key] for key in ("id", "title", "format")})
-    return {"folders": [{"folder": name, "items": items} for name, items in groups.items()]}
+    return {"folders": [{"folder": folder_label(path), "path": str(path), "items": items}
+                        for path, items in groups.items()]}
+
+
+@app.post("/api/library/open-folder/{entry_id}")
+def open_library_folder(entry_id: str) -> dict[str, bool]:
+    for entry in library_entries():
+        if entry["id"] == entry_id:
+            try:
+                os.startfile(str(entry["path"].resolve().parent), "explore")
+            except (AttributeError, OSError) as exc:
+                raise HTTPException(503, "Không mở được thư mục bằng Windows Explorer.") from exc
+            return {"opened": True}
+    raise HTTPException(404, "File không còn trong thư viện.")
 
 
 @app.get("/api/library/play/{entry_id}")
