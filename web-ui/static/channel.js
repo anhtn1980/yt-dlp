@@ -40,8 +40,11 @@
     switch (st.state) {
       case "done": return `${n} ✓ đã tải`;
       case "queued": return `${n} chờ…`;
-      case "active": return st.percent == null ? `${n} đang tải…` : `${n} ${Math.round(st.percent)}%`;
-      case "processing": return `${n} đang xử lý…`;
+      case "active": {
+        const label = { video: "đang tải hình", audio: "đang tải âm thanh" }[st.phase] || "đang tải";
+        return `${n} ${label}${st.percent == null ? "…" : " " + Math.round(st.percent) + "%"}`;
+      }
+      case "processing": return st.phase === "merging" ? "Đang ghép MP4…" : `${n} đang xử lý…`;
       case "error": return `${n} lỗi`;
       case "cancelled": return `${n} đã dừng`;
       default: return `${n} chưa tải`;
@@ -179,6 +182,7 @@
         const t = await (await fetch("/api/download/status/" + taskId)).json();
         const st = state.items.get(ui.id).fmt[ui.format];
         st.percent = t.percent;
+        st.phase = t.phase;
         st.state = { completed: "done", error: "error", cancelled: "cancelled", processing: "processing", downloading: "active" }[t.state] || "queued";
         if (t.state === "error") st.error = t.error;
         renderStatus(ui.id);

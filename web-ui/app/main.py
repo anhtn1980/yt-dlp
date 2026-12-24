@@ -334,6 +334,12 @@ def progress_hook(task_id: str):
         if cancel is not None and cancel.is_set():
             raise yt_dlp.utils.DownloadCancelled()
         status = data.get("status")
+        info = data.get("info_dict") or {}
+        phase = "media"
+        if info.get("vcodec") == "none":
+            phase = "audio"
+        elif info.get("acodec") == "none":
+            phase = "video"
         if status == "downloading":
             total = data.get("total_bytes") or data.get("total_bytes_estimate")
             downloaded = data.get("downloaded_bytes", 0)
@@ -341,6 +347,7 @@ def progress_hook(task_id: str):
             update_task(
                 task_id,
                 state="downloading",
+                phase=phase,
                 percent=percent,
                 downloaded_bytes=downloaded,
                 total_bytes=total,
@@ -348,7 +355,15 @@ def progress_hook(task_id: str):
                 eta=data.get("eta"),
             )
         elif status == "finished":
-            update_task(task_id, state="processing", percent=100, message="Finalizing media…")
+            update_task(task_id, state="downloading", phase=phase, percent=100)
+    return hook
+
+
+def processing_hook(task_id: str):
+    def hook(data: dict[str, Any]) -> None:
+        merging = data.get("postprocessor") == "Merger" and data.get("status") != "finished"
+        update_task(task_id, state="processing", phase="merging" if merging else "processing",
+                    percent=None, message="Merging MP4…" if merging else "Finalizing media…")
     return hook
 
 
@@ -365,6 +380,7 @@ def run_download(task_id: str, url: str, media_type: str, batch: bool = False, o
         "quiet": True,
         "no_warnings": True,
         "progress_hooks": [progress_hook(task_id)],
+        "postprocessor_hooks": [processing_hook(task_id)],
         "restrictfilenames": True,
         "windowsfilenames": True,
     }
